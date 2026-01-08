@@ -18,7 +18,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "@/components/ui/chart"
-import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
+import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, Line } from "recharts"
 import { AlertTriangle } from 'lucide-react';
 
 
@@ -29,6 +29,29 @@ type AnomalyLog = {
     artifactType: string;
     timestamp: number;
 };
+
+// Exponential Moving Average (EMA) implementation for smoothing scores
+class ScoreStabilizer {
+    private smoothedScore: number | null = null;
+    private alpha: number;
+
+    constructor(alpha = 0.3) {
+        this.alpha = alpha; // Smoothing factor
+    }
+
+    update(newScore: number): number {
+        if (this.smoothedScore === null) {
+            this.smoothedScore = newScore;
+        } else {
+            this.smoothedScore = (this.alpha * newScore) + ((1 - this.alpha) * this.smoothedScore);
+        }
+        return this.smoothedScore;
+    }
+
+    reset() {
+        this.smoothedScore = null;
+    }
+}
 
 
 const ForensicView = ({ identityScore, livenessScore, artifacts }: { identityScore: number, livenessScore: number, artifacts: string[] }) => {
@@ -82,14 +105,24 @@ const ForensicView = ({ identityScore, livenessScore, artifacts }: { identitySco
     );
 };
 
+const chartConfig = {
+  score: {
+    label: "Raw Score",
+    color: "hsl(var(--primary) / 0.5)",
+  },
+  smoothedScore: {
+    label: "Smoothed Score",
+    color: "hsl(var(--primary))",
+  },
+}
 
 export function LiveCallPanel() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [trustScore, setTrustScore] = useState(100);
-  const [acousticScore, setAcousticScore] = useState(100); // Represents "Identity Score"
+  const [acousticScore, setAcousticScore] = useState(100);
   const [livenessScore, setLivenessScore] = useState(100);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
-  const [scoreHistory, setScoreHistory] = useState<{ time: number; score: number, acoustic: number, liveness: number }[]>([]);
+  const [scoreHistory, setScoreHistory] = useState<{ time: number; score: number, smoothedScore: number }[]>([]);
   const [anomalyLog, setAnomalyLog] = useState<AnomalyLog[]>([]);
   const [hasMicPermission, setHasMicPermission] = useState(false);
   
@@ -98,6 +131,11 @@ export function LiveCallPanel() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
+  
+  // Refs for score stabilizers
+  const trustScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
+  const acousticScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
+  const livenessScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
 
   const { toast } = useToast();
   const { firestore, user } = useFirebase();
@@ -136,29 +174,39 @@ export function LiveCallPanel() {
         if (localAnalysis.artifactType !== 'none') {
             setAnomalyLog(prev => [...prev, { artifactType: localAnalysis.artifactType, timestamp: timeRef.current }]);
             
-            const heavyResult = await calculateRealTimeTrustScore({
-                deepfakeProbability: 1 - localAnalysis.overallTrustScore,
-                roboticArtifactScore: 0.9, 
-            });
+            let heavyResult;
+            try {
+              heavyResult = await calculateRealTimeTrustScore({
+                  deepfakeProbability: 1 - localAnalysis.overallTrustScore,
+                  roboticArtifactScore: 0.9, 
+              });
+            } catch (e) {
+                console.error("Heavy analysis failed, using fallback.", e);
+                heavyResult = { trustScore: 40 }; // Fallback score
+            }
 
             finalLivenessScore = Math.min(finalLivenessScore, heavyResult.trustScore);
         }
         
-        // Weighted average for the final trust score, as per new logic.
         const finalScore = (finalAcousticScore * 0.4) + (finalLivenessScore * 0.6);
+        
+        // Update raw scores and smoothed scores
+        const smoothedTrust = trustScoreStabilizer.update(finalScore);
+        const smoothedAcoustic = acousticScoreStabilizer.update(finalAcousticScore);
+        const smoothedLiveness = livenessScoreStabilizer.update(finalLivenessScore);
 
-        setTrustScore(finalScore);
-        setAcousticScore(finalAcousticScore);
-        setLivenessScore(finalLivenessScore);
+        setTrustScore(smoothedTrust);
+        setAcousticScore(smoothedAcoustic);
+        setLivenessScore(smoothedLiveness);
 
         setScoreHistory(prev => {
-          const newHistory = [...prev, { time: timeRef.current, score: finalScore, acoustic: finalAcousticScore, liveness: finalLivenessScore }];
+          const newHistory = [...prev, { time: timeRef.current, score: finalScore, smoothedScore: smoothedTrust }];
           timeRef.current += ANALYSIS_INTERVAL_MS / 1000;
           const maxHistoryLength = 50;
           return newHistory.length > maxHistoryLength ? newHistory.slice(newHistory.length - maxHistoryLength) : newHistory;
         });
 
-        if (finalScore < CRITICAL_THRESHOLD && !showCriticalAlert) {
+        if (smoothedTrust < CRITICAL_THRESHOLD && !showCriticalAlert) {
           setShowCriticalAlert(true);
         }
 
@@ -177,9 +225,15 @@ export function LiveCallPanel() {
     if (!stream) return;
 
     setIsAnalyzing(true);
+    
+    // Reset stabilizers and scores
+    trustScoreStabilizer.reset();
+    acousticScoreStabilizer.reset();
+    livenessScoreStabilizer.reset();
     setTrustScore(100);
     setAcousticScore(100);
     setLivenessScore(100);
+
     setScoreHistory([]);
     setAnomalyLog([]);
     audioChunksRef.current = [];
@@ -211,7 +265,7 @@ export function LiveCallPanel() {
     const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
     const audioUrl = audioBlob.size > 0 ? URL.createObjectURL(audioBlob) : undefined;
   
-    const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.score, 0) / scoreHistory.length);
+    const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.smoothedScore, 0) / scoreHistory.length);
     let verdict: "Trusted" | "Suspicious" | "Compromised" = "Trusted";
     if (avgScore < 80) verdict = "Suspicious";
     if (avgScore < 50) verdict = "Compromised";
@@ -271,6 +325,23 @@ export function LiveCallPanel() {
             livenessScore={livenessScore}
             artifacts={[...new Set(anomalyLog.map(log => log.artifactType))]} // Pass unique artifacts
         />
+
+        <div className="w-full h-64">
+           <ChartContainer config={chartConfig} className="w-full h-full">
+              <AreaChart data={scoreHistory} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                <XAxis dataKey="time" unit="s" tick={{ fill: 'hsl(var(--muted-foreground))' }} tickLine={{ stroke: 'hsl(var(--muted-foreground))' }} />
+                <YAxis domain={[0, 100]} unit="%" tick={{ fill: 'hsl(var(--muted-foreground))' }} tickLine={{ stroke: 'hsl(var(--muted-foreground))' }} />
+                <ChartTooltip
+                  cursor={false}
+                  content={<ChartTooltipContent indicator="dot" />}
+                />
+                <Area type="monotone" dataKey="score" stroke={chartConfig.score.color} fill={chartConfig.score.color} fillOpacity={0.2} name="Raw Score" />
+                <Line type="monotone" dataKey="smoothedScore" stroke={chartConfig.smoothedScore.color} strokeWidth={3} name="Smoothed Score" dot={false} />
+                <Legend />
+              </AreaChart>
+            </ChartContainer>
+        </div>
         
         <div className="flex flex-col items-center justify-center gap-4 w-full">
             <p className="text-sm text-muted-foreground -mb-2">Real-time Spectral Activity</p>
@@ -305,3 +376,5 @@ export function LiveCallPanel() {
     </Card>
   );
 }
+
+    
