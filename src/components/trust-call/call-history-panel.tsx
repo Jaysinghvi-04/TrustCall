@@ -17,6 +17,13 @@ import { AlertCircle, History, PlayCircle, PauseCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { cn } from '@/lib/utils';
 import { Button } from '../ui/button';
+import ForensicPlayer from './forensic-player';
+
+type Detection = {
+  startTime: number;
+  endTime: number;
+  label: string;
+};
 
 // Represents the structure of a document in the 'recordings' subcollection.
 type RecordingDoc = {
@@ -27,6 +34,7 @@ type RecordingDoc = {
   verdict: 'Trusted' | 'Suspicious' | 'Compromised';
   topArtifact?: string;
   audioUrl?: string;
+  detections?: Detection[];
 };
 
 // Helper to determine the "Safety Badge" color and animation based on the Trust Score
@@ -43,15 +51,8 @@ function formatTimestamp(timestamp: { seconds: number }): string {
 
 function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
   const [playingId, setPlayingId] = useState<string | null>(null);
-  const [audioErrorId, setAudioErrorId] = useState<string | null>(null);
 
-  const togglePlay = (id: string, url?: string) => {
-    if (!url) {
-      setAudioErrorId(id);
-      setTimeout(() => setAudioErrorId(null), 3000); // Hide error after 3s
-      return;
-    }
-    setAudioErrorId(null);
+  const togglePlay = (id: string) => {
     setPlayingId(playingId === id ? null : id);
   };
 
@@ -85,36 +86,21 @@ function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
                   {call.topArtifact ? call.topArtifact.replace(/_/g, ' ') : 'N/A'}
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id, call.audioUrl)}>
+                  <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id)}>
                     {playingId === call.id ? <PauseCircle className="mr-2 h-4 w-4" /> : <PlayCircle className="mr-2 h-4 w-4" />}
-                    {playingId === call.id ? 'Pause' : 'Review'}
+                    {playingId === call.id ? 'Close' : 'Review'}
                   </Button>
                 </TableCell>
               </TableRow>
-              {playingId === call.id && call.audioUrl && (
+              {playingId === call.id && (
                 <TableRow>
                   <TableCell colSpan={5} className="p-0">
                     <div className="p-4 bg-muted/50">
-                      <audio controls className="w-full" src={call.audioUrl} autoPlay>
-                        Your browser does not support the audio element.
-                      </audio>
+                      <ForensicPlayer audioUrl={call.audioUrl} detections={call.detections || []} />
                     </div>
                   </TableCell>
                 </TableRow>
               )}
-               {audioErrorId === call.id && (
-                 <TableRow>
-                    <TableCell colSpan={5}>
-                        <Alert variant="default" className="mt-2">
-                            <AlertCircle className="h-4 w-4" />
-                            <AlertTitle>Playback Not Available</AlertTitle>
-                            <AlertDescription>
-                                An audio recording is not available for this call.
-                            </AlertDescription>
-                        </Alert>
-                    </TableCell>
-                 </TableRow>
-               )}
             </React.Fragment>
           ))}
         </TableBody>

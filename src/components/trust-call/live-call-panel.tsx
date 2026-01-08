@@ -1,12 +1,9 @@
-
-
-
-"use client";
+'use client';
 
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PhoneIncoming, PhoneOff, Mic, ShieldCheck, AlertTriangle, Activity } from 'lucide-react';
+import { PhoneIncoming, PhoneOff, Mic } from 'lucide-react';
 import { SpectralVisualizer } from './spectral-visualizer';
 import { calculateRealTimeTrustScore } from '@/ai/flows/calculate-real-time-trust-score';
 import { CriticalAlert } from './critical-alert';
@@ -16,6 +13,14 @@ import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
 import { useFirebase } from '@/firebase';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { collection, serverTimestamp } from 'firebase/firestore';
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+} from "@/components/ui/chart"
+import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts"
+import { AlertTriangle } from 'lucide-react';
+
 
 const CRITICAL_THRESHOLD = 40;
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
@@ -24,6 +29,7 @@ type AnomalyLog = {
     artifactType: string;
     timestamp: number;
 };
+
 
 const ForensicView = ({ identityScore, livenessScore, artifacts }: { identityScore: number, livenessScore: number, artifacts: string[] }) => {
     const isVetoActive = livenessScore < CRITICAL_THRESHOLD;
@@ -83,7 +89,7 @@ export function LiveCallPanel() {
   const [acousticScore, setAcousticScore] = useState(100); // Represents "Identity Score"
   const [livenessScore, setLivenessScore] = useState(100);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
-  const [scoreHistory, setScoreHistory] = useState<{ time: number; score: number }[]>([]);
+  const [scoreHistory, setScoreHistory] = useState<{ time: number; score: number, acoustic: number, liveness: number }[]>([]);
   const [anomalyLog, setAnomalyLog] = useState<AnomalyLog[]>([]);
   const [hasMicPermission, setHasMicPermission] = useState(false);
   
@@ -122,35 +128,34 @@ export function LiveCallPanel() {
       const audioDataUri = reader.result as string;
 
       try {
-        // This is the "local fast-check"
         const localAnalysis = await analyzeAudioForDeepfake({ audioDataUri });
         
         let finalAcousticScore = localAnalysis.acousticScore;
         let finalLivenessScore = localAnalysis.livenessScore;
-        let finalScore = localAnalysis.overallTrustScore * 100;
         
-        // If local check is suspicious, run the "heavy" forensic check (Pindrop simulation)
         if (localAnalysis.artifactType !== 'none') {
             setAnomalyLog(prev => [...prev, { artifactType: localAnalysis.artifactType, timestamp: timeRef.current }]);
             
             const heavyResult = await calculateRealTimeTrustScore({
                 deepfakeProbability: 1 - localAnalysis.overallTrustScore,
-                roboticArtifactScore: 0.9, // Assume high artifact score if any anomaly is detected
+                roboticArtifactScore: 0.9, 
             });
 
-            // Veto Rule: Pessimistic logic takes the MINIMUM of the two scores.
-            finalScore = Math.min(finalScore, heavyResult.trustScore);
             finalLivenessScore = Math.min(finalLivenessScore, heavyResult.trustScore);
         }
+        
+        // Weighted average for the final trust score, as per new logic.
+        const finalScore = (finalAcousticScore * 0.4) + (finalLivenessScore * 0.6);
 
         setTrustScore(finalScore);
         setAcousticScore(finalAcousticScore);
         setLivenessScore(finalLivenessScore);
 
         setScoreHistory(prev => {
-          const newHistory = [...prev, { time: timeRef.current, score: finalScore }];
+          const newHistory = [...prev, { time: timeRef.current, score: finalScore, acoustic: finalAcousticScore, liveness: finalLivenessScore }];
           timeRef.current += ANALYSIS_INTERVAL_MS / 1000;
-          return newHistory.length > 50 ? newHistory.slice(newHistory.length - 50) : newHistory;
+          const maxHistoryLength = 50;
+          return newHistory.length > maxHistoryLength ? newHistory.slice(newHistory.length - maxHistoryLength) : newHistory;
         });
 
         if (finalScore < CRITICAL_THRESHOLD && !showCriticalAlert) {
@@ -202,22 +207,28 @@ export function LiveCallPanel() {
   
   const saveRecordingToHistory = () => {
     if (!firestore || !user || scoreHistory.length === 0) return;
-
+  
     const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
     const audioUrl = audioBlob.size > 0 ? URL.createObjectURL(audioBlob) : undefined;
-
+  
     const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.score, 0) / scoreHistory.length);
     let verdict: "Trusted" | "Suspicious" | "Compromised" = "Trusted";
     if (avgScore < 80) verdict = "Suspicious";
     if (avgScore < 50) verdict = "Compromised";
-    
+  
     const artifactCounts = anomalyLog.reduce((acc, log) => {
-        acc[log.artifactType] = (acc[log.artifactType] || 0) + 1;
-        return acc;
+      acc[log.artifactType] = (acc[log.artifactType] || 0) + 1;
+      return acc;
     }, {} as Record<string, number>);
-
+  
     const topArtifact = Object.keys(artifactCounts).reduce((a, b) => artifactCounts[a] > artifactCounts[b] ? a : b, 'none');
 
+    const detections = anomalyLog.map(log => ({
+      startTime: log.timestamp - 0.5,
+      endTime: log.timestamp + 0.5,
+      label: log.artifactType.replace(/_/g, ' ')
+    }));
+  
     const recordingsRef = collection(firestore, 'users', user.uid, 'recordings');
     addDocumentNonBlocking(recordingsRef, {
       userId: user.uid,
@@ -225,13 +236,14 @@ export function LiveCallPanel() {
       timestamp: serverTimestamp(),
       avgScore,
       verdict,
-      audioUrl,
+      audioUrl, // This will be a temporary blob URL
       topArtifact: topArtifact === 'none' ? undefined : topArtifact,
+      detections,
     });
-
+  
     toast({
-        title: "Call Saved",
-        description: `The call analysis has been saved to your history with an average score of ${avgScore}.`,
+      title: "Call Saved",
+      description: `The call analysis has been saved to your history with an average score of ${avgScore}.`,
     });
   };
 
