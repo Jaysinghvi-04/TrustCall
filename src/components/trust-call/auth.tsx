@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -13,6 +13,7 @@ import { ShieldCheck } from 'lucide-react';
 import { initiateEmailSignUp, initiateEmailSignIn } from '@/firebase/non-blocking-login';
 import { useToast } from '@/hooks/use-toast';
 import { FirebaseError } from 'firebase/app';
+import type { Auth } from 'firebase/auth';
 
 const AuthSchema = z.object({
   email: z.string().email({ message: 'Please enter a valid email address.' }),
@@ -21,10 +22,36 @@ const AuthSchema = z.object({
 
 type AuthFormValues = z.infer<typeof AuthSchema>;
 
+function useFirebaseAuthErrors(auth: Auth) {
+  const { toast } = useToast();
+
+  useEffect(() => {
+    const unsubscribe = auth.onAuthStateChanged(
+      () => {}, // We don't need to do anything on success here
+      (error) => {
+        let description = "An unexpected error occurred. Please try again.";
+        if (error.code === 'auth/email-already-in-use') {
+          description = "This email is already in use. Please try logging in.";
+        } else if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+          description = "Invalid email or password. Please try again.";
+        }
+        toast({
+          variant: 'destructive',
+          title: 'Authentication Failed',
+          description,
+        });
+      }
+    );
+
+    return () => unsubscribe();
+  }, [auth, toast]);
+}
+
+
 export function AuthComponent() {
   const [isSigningUp, setIsSigningUp] = useState(true);
   const auth = useAuth();
-  const { toast } = useToast();
+  useFirebaseAuthErrors(auth);
 
   const form = useForm<AuthFormValues>({
     resolver: zodResolver(AuthSchema),
@@ -34,26 +61,11 @@ export function AuthComponent() {
     },
   });
 
-  const onSubmit: SubmitHandler<AuthFormValues> = async (data) => {
-    try {
-      if (isSigningUp) {
-        initiateEmailSignUp(auth, data.email, data.password);
-      } else {
-        initiateEmailSignIn(auth, data.email, data.password);
-      }
-    } catch (error) {
-      const firebaseError = error as FirebaseError;
-      let description = "An unexpected error occurred. Please try again.";
-      if (firebaseError.code === 'auth/email-already-in-use') {
-        description = "This email is already in use. Please try logging in.";
-      } else if (firebaseError.code === 'auth/user-not-found' || firebaseError.code === 'auth/wrong-password') {
-        description = "Invalid email or password. Please try again.";
-      }
-      toast({
-        variant: 'destructive',
-        title: 'Authentication Failed',
-        description,
-      });
+  const onSubmit: SubmitHandler<AuthFormValues> = (data) => {
+    if (isSigningUp) {
+      initiateEmailSignUp(auth, data.email, data.password);
+    } else {
+      initiateEmailSignIn(auth, data.email, data.password);
     }
   };
 
