@@ -5,7 +5,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PhoneIncoming, PhoneOff, Mic, Shield, Zap, Activity } from 'lucide-react';
+import { PhoneIncoming, PhoneOff, Mic, Shield, Zap } from 'lucide-react';
 import { TrustMeter } from './trust-meter';
 import { SpectralVisualizer } from './spectral-visualizer';
 import { calculateRealTimeTrustScore } from '@/ai/flows/calculate-real-time-trust-score';
@@ -21,6 +21,12 @@ import { collection, serverTimestamp } from 'firebase/firestore';
 const CRITICAL_THRESHOLD = 40;
 const ANOMALY_THRESHOLD = 0.5; // If lightweight score is below this, trigger heavy analysis
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
+
+// As per the 2026 Scoring Weights Table
+const WEIGHTS = {
+    SPECTRAL: 0.6, // Acoustic score (Spectral Integrity + Prosodic Consistency)
+    LIVENESS: 0.4, // Physiological Liveness
+};
 
 type ScoreHistory = {
   time: number;
@@ -84,22 +90,22 @@ export function LiveCallPanel() {
 
       try {
         const analysisResult = await analyzeAudioForDeepfake({ audioDataUri });
+        
+        const newAcousticScore = analysisResult.acousticScore;
+        const newLivenessScore = analysisResult.livenessScore;
 
-        let finalScore;
-        // Hybrid Handshake: If anomaly detected, run heavier analysis.
+        // Compute the final weighted trust score
+        let finalScore = (newAcousticScore * WEIGHTS.SPECTRAL) + (newLivenessScore * WEIGHTS.LIVENESS);
+
+        // If anomaly detected, run heavier analysis and blend the score.
         if (analysisResult.overallTrustScore < ANOMALY_THRESHOLD) {
             const heavyResult = await calculateRealTimeTrustScore({
                 deepfakeProbability: 1 - analysisResult.overallTrustScore,
                 roboticArtifactScore: analysisResult.artifactType === 'spectral_anomaly' ? 0.75 : 0.1,
             });
-            finalScore = heavyResult.trustScore;
-        } else {
-            // Otherwise, use the lightweight score, scaled to 0-100.
-            finalScore = (analysisResult.overallTrustScore * 10) + 90;
+            // Pessimistic blending: take the lower of the two scores.
+            finalScore = Math.min(finalScore, heavyResult.trustScore);
         }
-        
-        const newAcousticScore = analysisResult.acousticScore;
-        const newLivenessScore = analysisResult.livenessScore;
 
         setTrustScore(finalScore);
         setAcousticScore(newAcousticScore);
@@ -155,19 +161,24 @@ export function LiveCallPanel() {
 
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
       mediaRecorderRef.current.stop();
-      mediaRecorderRef.current.onstop = () => {
-        saveRecordingToHistory();
-      };
+      // onstop will trigger saveRecordingToHistory
     } else {
         saveRecordingToHistory();
     }
   };
+
+  useEffect(() => {
+    if (mediaRecorderRef.current) {
+        mediaRecorderRef.current.onstop = saveRecordingToHistory;
+    }
+  }, [firestore, user, scoreHistory]);
   
   const saveRecordingToHistory = () => {
     if (!firestore || !user || scoreHistory.length === 0) {
       return;
     }
 
+    // Use the final weighted trust score for the average
     const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.score, 0) / scoreHistory.length);
 
     let verdict: "Trusted" | "Suspicious" | "Compromised";
@@ -296,3 +307,5 @@ export function LiveCallPanel() {
     </Card>
   );
 }
+
+    
