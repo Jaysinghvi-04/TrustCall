@@ -1,14 +1,16 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PhoneIncoming, PhoneOff } from 'lucide-react';
+import { PhoneIncoming, PhoneOff, Mic } from 'lucide-react';
 import { TrustMeter } from './trust-meter';
 import { SpectralVisualizer } from './spectral-visualizer';
 import { calculateRealTimeTrustScore } from '@/ai/flows/calculate-real-time-trust-score';
 import { CriticalAlert } from './critical-alert';
 import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { useToast } from "@/hooks/use-toast";
+import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 
 const CRITICAL_THRESHOLD = 20;
 
@@ -22,29 +24,67 @@ export function LiveCallPanel() {
   const [trustScore, setTrustScore] = useState(100);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
   const [scoreHistory, setScoreHistory] = useState<ScoreHistory[]>([]);
+  const [hasMicPermission, setHasMicPermission] = useState(false);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const timeRef = useRef(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const { toast } = useToast();
 
-  const startAnalysis = () => {
+  const getMicPermission = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      setHasMicPermission(true);
+      return stream;
+    } catch (error) {
+      console.error('Error accessing microphone:', error);
+      setHasMicPermission(false);
+      toast({
+        variant: 'destructive',
+        title: 'Microphone Access Denied',
+        description: 'Please enable microphone permissions in your browser settings.',
+      });
+      return null;
+    }
+  };
+
+  const startAnalysis = async () => {
+    let stream = streamRef.current;
+    if (!stream) {
+      stream = await getMicPermission();
+    }
+    
+    if (!stream) {
+        return;
+    }
+
     setIsAnalyzing(true);
     setTrustScore(100);
     setScoreHistory([]);
     timeRef.current = 0;
 
+    mediaRecorderRef.current = new MediaRecorder(stream);
+    mediaRecorderRef.current.start();
+
+    mediaRecorderRef.current.ondataavailable = async (event) => {
+      // For this simulation, we'll continue using the random score generation
+      // but in a real scenario, you would send event.data to the backend.
+    };
+
+    // Keep the simulation for now
     intervalRef.current = setInterval(async () => {
       let deepfakeProbability = Math.random() * 0.1;
       let roboticArtifactScore = Math.random() * 0.05;
 
-      // Occasionally simulate a potential threat
       if (Math.random() > 0.85) {
-        deepfakeProbability = Math.random() * 0.5 + 0.2; // 0.2 to 0.7
-        roboticArtifactScore = Math.random() * 0.4 + 0.1; // 0.1 to 0.5
+        deepfakeProbability = Math.random() * 0.5 + 0.2;
+        roboticArtifactScore = Math.random() * 0.4 + 0.1;
       }
       
-      // Occasionally simulate a critical threat
       if (Math.random() > 0.95) {
-        deepfakeProbability = Math.random() * 0.4 + 0.6; // 0.6 to 1.0
-        roboticArtifactScore = Math.random() * 0.5 + 0.5; // 0.5 to 1.0
+        deepfakeProbability = Math.random() * 0.4 + 0.6;
+        roboticArtifactScore = Math.random() * 0.5 + 0.5;
       }
 
       try {
@@ -58,7 +98,6 @@ export function LiveCallPanel() {
 
         setScoreHistory(prev => {
           const newHistory = [...prev, { time: timeRef.current, score: newScore }];
-          // Keep only last 30 data points
           return newHistory.length > 30 ? newHistory.slice(newHistory.length - 30) : newHistory;
         });
 
@@ -70,10 +109,9 @@ export function LiveCallPanel() {
 
       } catch (error) {
         console.error("Error calculating trust score:", error);
-        // In case of error, stop analysis
         stopAnalysis();
       }
-    }, 1000); // Analyze every second
+    }, 1000);
   };
 
   const stopAnalysis = () => {
@@ -82,15 +120,27 @@ export function LiveCallPanel() {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
     }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
+      mediaRecorderRef.current.stop();
+    }
+    if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+    }
+    setHasMicPermission(false);
   };
-
+  
   useEffect(() => {
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
+        if (intervalRef.current) {
+            clearInterval(intervalRef.current);
+        }
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach(track => track.stop());
+        }
     };
-  }, []);
+}, []);
+
 
   return (
     <Card>
@@ -128,6 +178,17 @@ export function LiveCallPanel() {
                 <SpectralVisualizer isAnalyzing={isAnalyzing} />
             </div>
         </div>
+
+        {!isAnalyzing && !hasMicPermission && (
+            <Alert variant="default" className="w-full max-w-md">
+                <Mic className="h-4 w-4" />
+                <AlertTitle>Microphone Access</AlertTitle>
+                <AlertDescription>
+                Click "Start Analysis" to enable your microphone for real-time deepfake detection.
+                </AlertDescription>
+            </Alert>
+        )}
+
 
         {scoreHistory.length > 1 && (
           <div className="w-full h-64 mt-8">
