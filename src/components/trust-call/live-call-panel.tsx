@@ -15,6 +15,7 @@ import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
 
 const CRITICAL_THRESHOLD = 20;
+const ANOMALY_THRESHOLD = 0.5; // If lightweight score is below this, trigger heavy analysis
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
 
 type ScoreHistory = {
@@ -63,15 +64,20 @@ export function LiveCallPanel() {
         // 2. Send to lightweight analysis flow (simulated)
         const analysisResult = await analyzeAudioForDeepfake({ audioDataUri });
 
-        // 3. Calculate trust score based on analysis
-        // This simulates the "hybrid handshake" where a more complex scoring
-        // might happen if an anomaly is detected.
-        const scoreResult = await calculateRealTimeTrustScore({
-          deepfakeProbability: 1 - analysisResult.trustScore,
-          roboticArtifactScore: analysisResult.artifactType === 'spectral_anomaly' ? 0.75 : 0.1,
-        });
-        
-        const newScore = scoreResult.trustScore;
+        let newScore;
+        // 3. Hybrid Handshake: If anomaly detected, run heavier analysis.
+        if (analysisResult.trustScore < ANOMALY_THRESHOLD) {
+            const scoreResult = await calculateRealTimeTrustScore({
+                deepfakeProbability: 1 - analysisResult.trustScore,
+                roboticArtifactScore: analysisResult.artifactType === 'spectral_anomaly' ? 0.75 : 0.1,
+            });
+            newScore = scoreResult.trustScore;
+        } else {
+            // Otherwise, use the lightweight score, scaled to 0-100.
+            // We'll give it a slight boost to keep it in the high-confidence zone.
+            newScore = (analysisResult.trustScore * 10) + 90;
+        }
+
         setTrustScore(newScore);
 
         setScoreHistory(prev => {
@@ -224,5 +230,3 @@ export function LiveCallPanel() {
     </Card>
   );
 }
-
-    
