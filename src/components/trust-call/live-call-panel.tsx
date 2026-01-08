@@ -13,6 +13,9 @@ import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGri
 import { useToast } from "@/hooks/use-toast";
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
+import { useFirebase } from '@/firebase';
+import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
+import { collection, serverTimestamp } from 'firebase/firestore';
 
 const CRITICAL_THRESHOLD = 20;
 const ANOMALY_THRESHOLD = 0.5; // If lightweight score is below this, trigger heavy analysis
@@ -29,11 +32,15 @@ export function LiveCallPanel() {
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
   const [scoreHistory, setScoreHistory] = useState<ScoreHistory[]>([]);
   const [hasMicPermission, setHasMicPermission] = useState(false);
+  
   const analysisIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const timeRef = useRef(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
   const { toast } = useToast();
+  const { firestore, user } = useFirebase();
 
   const getMicPermission = async () => {
     try {
@@ -54,6 +61,7 @@ export function LiveCallPanel() {
   };
 
   const processAudioChunk = async (audioBlob: Blob) => {
+    audioChunksRef.current.push(audioBlob);
     // 1. Convert audio blob to data URI
     const reader = new FileReader();
     reader.readAsDataURL(audioBlob);
@@ -110,6 +118,7 @@ export function LiveCallPanel() {
     setIsAnalyzing(true);
     setTrustScore(100);
     setScoreHistory([]);
+    audioChunksRef.current = [];
     timeRef.current = 0;
 
     mediaRecorderRef.current = new MediaRecorder(stream);
@@ -125,24 +134,60 @@ export function LiveCallPanel() {
 
   const stopAnalysis = () => {
     setIsAnalyzing(false);
-    if (analysisIntervalRef.current) {
-      clearInterval(analysisIntervalRef.current);
-      analysisIntervalRef.current = null;
-    }
+
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
       mediaRecorderRef.current.stop();
+      mediaRecorderRef.current.onstop = () => {
+        saveRecordingToHistory();
+      };
+    } else {
+        saveRecordingToHistory();
     }
-    // Don't stop the stream here, so we don't have to ask for permission again
   };
   
+  const saveRecordingToHistory = () => {
+    if (!firestore || !user || scoreHistory.length === 0) {
+      return;
+    }
+
+    // 1. Calculate final score
+    const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.score, 0) / scoreHistory.length);
+
+    let verdict: "Trusted" | "Suspicious" | "Compromised";
+    if (avgScore >= 80) {
+        verdict = "Trusted";
+    } else if (avgScore >= 50) {
+        verdict = "Suspicious";
+    } else {
+        verdict = "Compromised";
+    }
+    
+    // In a real app, we would concatenate audioChunksRef.current and upload to S3/Cloud Storage
+    // const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+    // const audioUrl = await uploadAudio(audioBlob); // Imaginary upload function
+
+    const recordingsRef = collection(firestore, 'users', user.uid, 'recordings');
+    addDocumentNonBlocking(recordingsRef, {
+      caller: "Unknown Caller", // Placeholder
+      phoneNumber: `(555) 555-${Math.floor(1000 + Math.random() * 9000)}`, // Placeholder
+      timestamp: serverTimestamp(),
+      duration: `${timeRef.current.toFixed(1)}s`,
+      avgScore: avgScore,
+      verdict: verdict,
+      // s3Url: audioUrl, 
+    });
+
+    toast({
+        title: "Call Saved",
+        description: `The call analysis has been saved to your history with an average score of ${avgScore}.`,
+    });
+  };
+
   useEffect(() => {
     // Request permission on component mount to avoid delay when user clicks "Start"
     getMicPermission();
     
     return () => {
-      if (analysisIntervalRef.current) {
-        clearInterval(analysisIntervalRef.current);
-      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
       }
