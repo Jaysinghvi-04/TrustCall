@@ -21,7 +21,9 @@ const AnalyzeAudioForDeepfakeInputSchema = z.object({
 export type AnalyzeAudioForDeepfakeInput = z.infer<typeof AnalyzeAudioForDeepfakeInputSchema>;
 
 const AnalyzeAudioForDeepfakeOutputSchema = z.object({
-  trustScore: z.number().describe('A trust score for this specific chunk, between 0 and 1, indicating the likelihood of the audio being authentic. 0 is definitely a deepfake, 1 is definitely authentic.'),
+  overallTrustScore: z.number().describe('A trust score for this specific chunk, between 0 and 1, indicating the likelihood of the audio being authentic. 0 is definitely a deepfake, 1 is definitely authentic.'),
+  acousticScore: z.number().describe('Score based on spectral analysis (rolloff, entropy). 0-100.'),
+  livenessScore: z.number().describe('Score based on physiological signs (breathing, micro-pauses). 0-100.'),
   artifactType: z.string().describe('The type of artifact detected, if any. Examples: "none", "spectral_anomaly", "cadence_error".'),
 });
 export type AnalyzeAudioForDeepfakeOutput = z.infer<typeof AnalyzeAudioForDeepfakeOutputSchema>;
@@ -32,7 +34,9 @@ export async function analyzeAudioForDeepfake(input: AnalyzeAudioForDeepfakeInpu
   const isAnomaly = Math.random() > 0.9;
   
   return Promise.resolve({
-      trustScore: isAnomaly ? Math.random() * 0.4 : 0.9 + Math.random() * 0.1, // Lower score on anomaly
+      overallTrustScore: isAnomaly ? Math.random() * 0.4 : 0.9 + Math.random() * 0.1, // Lower score on anomaly
+      acousticScore: isAnomaly ? 30 + Math.random() * 20 : 90 + Math.random() * 10,
+      livenessScore: isAnomaly ? 40 + Math.random() * 20 : 95 + Math.random() * 5,
       artifactType: isAnomaly ? 'spectral_anomaly' : 'none'
   });
 }

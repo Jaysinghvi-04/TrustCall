@@ -19,18 +19,25 @@ const Bar = ({ height, index }: { height: number, index: number }) => (
 
 export function SpectralVisualizer({ isAnalyzing }: SpectralVisualizerProps) {
   const [bars, setBars] = useState<number[]>([]);
+  const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isMounted) return;
+
     const generateBars = () => {
-        return Array.from({ length: 40 }, (_, i) => {
-            const mid = 20;
+        return Array.from({ length: 50 }, (_, i) => {
+            const mid = 25;
             const dist = Math.abs(i - mid);
-            const baseHeight = 100 - (dist * 3.5);
+            const baseHeight = 100 - (dist * 3);
             return Math.max(10, baseHeight - Math.random() * 20);
         });
     };
     setBars(generateBars());
-  }, [isAnalyzing]);
+  }, [isAnalyzing, isMounted]);
 
 
   return (
@@ -45,11 +52,11 @@ export function SpectralVisualizer({ isAnalyzing }: SpectralVisualizerProps) {
       </style>
       <div
         className={cn(
-          "flex items-end justify-center h-40 w-full max-w-sm gap-1 transition-opacity duration-500",
+          "flex items-end justify-center h-52 w-full max-w-lg gap-1 transition-opacity duration-500",
           isAnalyzing ? "opacity-100" : "opacity-20"
         )}
       >
-        {isAnalyzing ? (
+        {isAnalyzing && isMounted ? (
            bars.map((height, index) => <Bar key={index} height={height} index={index} />)
         ) : (
            bars.map((height, index) => (

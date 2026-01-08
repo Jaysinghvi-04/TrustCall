@@ -1,15 +1,16 @@
 
+
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PhoneIncoming, PhoneOff, Mic } from 'lucide-react';
+import { PhoneIncoming, PhoneOff, Mic, Shield, Zap, Activity } from 'lucide-react';
 import { TrustMeter } from './trust-meter';
 import { SpectralVisualizer } from './spectral-visualizer';
 import { calculateRealTimeTrustScore } from '@/ai/flows/calculate-real-time-trust-score';
 import { CriticalAlert } from './critical-alert';
-import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
+import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { useToast } from "@/hooks/use-toast";
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
@@ -17,18 +18,32 @@ import { useFirebase } from '@/firebase';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { collection, serverTimestamp } from 'firebase/firestore';
 
-const CRITICAL_THRESHOLD = 20;
+const CRITICAL_THRESHOLD = 40;
 const ANOMALY_THRESHOLD = 0.5; // If lightweight score is below this, trigger heavy analysis
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
 
 type ScoreHistory = {
   time: number;
   score: number;
+  acoustic: number;
+  liveness: number;
 };
+
+const ScoreCard = ({ title, score, icon: Icon }: { title: string, score: number, icon: React.ElementType }) => (
+    <div className="flex flex-col items-center gap-2 rounded-lg bg-muted p-4">
+      <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+        <Icon className="h-4 w-4" />
+        <span>{title}</span>
+      </div>
+      <p className="text-4xl font-bold text-foreground">{Math.round(score)}</p>
+    </div>
+  );
 
 export function LiveCallPanel() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [trustScore, setTrustScore] = useState(100);
+  const [acousticScore, setAcousticScore] = useState(100);
+  const [livenessScore, setLivenessScore] = useState(100);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
   const [scoreHistory, setScoreHistory] = useState<ScoreHistory[]>([]);
   const [hasMicPermission, setHasMicPermission] = useState(false);
@@ -62,45 +77,46 @@ export function LiveCallPanel() {
 
   const processAudioChunk = async (audioBlob: Blob) => {
     audioChunksRef.current.push(audioBlob);
-    // 1. Convert audio blob to data URI
     const reader = new FileReader();
     reader.readAsDataURL(audioBlob);
     reader.onloadend = async () => {
       const audioDataUri = reader.result as string;
 
       try {
-        // 2. Send to lightweight analysis flow (simulated)
         const analysisResult = await analyzeAudioForDeepfake({ audioDataUri });
 
-        let newScore;
-        // 3. Hybrid Handshake: If anomaly detected, run heavier analysis.
-        if (analysisResult.trustScore < ANOMALY_THRESHOLD) {
-            const scoreResult = await calculateRealTimeTrustScore({
-                deepfakeProbability: 1 - analysisResult.trustScore,
+        let finalScore;
+        // Hybrid Handshake: If anomaly detected, run heavier analysis.
+        if (analysisResult.overallTrustScore < ANOMALY_THRESHOLD) {
+            const heavyResult = await calculateRealTimeTrustScore({
+                deepfakeProbability: 1 - analysisResult.overallTrustScore,
                 roboticArtifactScore: analysisResult.artifactType === 'spectral_anomaly' ? 0.75 : 0.1,
             });
-            newScore = scoreResult.trustScore;
+            finalScore = heavyResult.trustScore;
         } else {
             // Otherwise, use the lightweight score, scaled to 0-100.
-            // We'll give it a slight boost to keep it in the high-confidence zone.
-            newScore = (analysisResult.trustScore * 10) + 90;
+            finalScore = (analysisResult.overallTrustScore * 10) + 90;
         }
+        
+        const newAcousticScore = analysisResult.acousticScore;
+        const newLivenessScore = analysisResult.livenessScore;
 
-        setTrustScore(newScore);
+        setTrustScore(finalScore);
+        setAcousticScore(newAcousticScore);
+        setLivenessScore(newLivenessScore);
 
         setScoreHistory(prev => {
-          const newHistory = [...prev, { time: timeRef.current, score: newScore }];
+          const newHistory = [...prev, { time: timeRef.current, score: finalScore, acoustic: newAcousticScore, liveness: newLivenessScore }];
           timeRef.current += ANALYSIS_INTERVAL_MS / 1000;
-          return newHistory.length > 30 ? newHistory.slice(newHistory.length - 30) : newHistory;
+          return newHistory.length > 50 ? newHistory.slice(newHistory.length - 50) : newHistory;
         });
 
-        if (newScore < CRITICAL_THRESHOLD) {
+        if (finalScore < CRITICAL_THRESHOLD) {
           setShowCriticalAlert(true);
         }
 
       } catch (error) {
         console.error("Error processing audio chunk:", error);
-        // Don't stop analysis on a single failed chunk
       }
     };
   };
@@ -117,6 +133,8 @@ export function LiveCallPanel() {
 
     setIsAnalyzing(true);
     setTrustScore(100);
+    setAcousticScore(100);
+    setLivenessScore(100);
     setScoreHistory([]);
     audioChunksRef.current = [];
     timeRef.current = 0;
@@ -150,7 +168,6 @@ export function LiveCallPanel() {
       return;
     }
 
-    // 1. Calculate final score
     const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.score, 0) / scoreHistory.length);
 
     let verdict: "Trusted" | "Suspicious" | "Compromised";
@@ -162,20 +179,15 @@ export function LiveCallPanel() {
         verdict = "Compromised";
     }
     
-    // In a real app, we would concatenate audioChunksRef.current and upload to S3/Cloud Storage
-    // const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-    // const audioUrl = await uploadAudio(audioBlob); // Imaginary upload function
-
     const recordingsRef = collection(firestore, 'users', user.uid, 'recordings');
     addDocumentNonBlocking(recordingsRef, {
-      userId: user.uid, // This is the required field for security rules
-      caller: "Unknown Caller", // Placeholder
-      phoneNumber: `(555) 555-${Math.floor(1000 + Math.random() * 9000)}`, // Placeholder
+      userId: user.uid,
+      caller: "Unknown Caller",
+      phoneNumber: `(555) 555-${Math.floor(1000 + Math.random() * 9000)}`,
       timestamp: serverTimestamp(),
       duration: `${timeRef.current.toFixed(1)}s`,
       avgScore: avgScore,
       verdict: verdict,
-      // s3Url: audioUrl, 
     });
 
     toast({
@@ -185,12 +197,14 @@ export function LiveCallPanel() {
   };
 
   useEffect(() => {
-    // Request permission on component mount to avoid delay when user clicks "Start"
     getMicPermission();
     
     return () => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
+      }
+      if (analysisIntervalRef.current) {
+        clearInterval(analysisIntervalRef.current);
       }
     };
   }, []);
@@ -206,13 +220,17 @@ export function LiveCallPanel() {
       </CardHeader>
       <CardContent className="flex flex-col items-center gap-8 pt-6">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8 w-full">
-            <div className="flex flex-col items-center justify-center gap-4">
+            <div className="flex flex-col items-center justify-center gap-6">
                 <TrustMeter score={trustScore} />
-                <Button
+                <div className="grid grid-cols-2 gap-4 w-full max-w-sm">
+                    <ScoreCard title="Acoustic" score={acousticScore} icon={Zap} />
+                    <ScoreCard title="Liveness" score={livenessScore} icon={Shield} />
+                </div>
+                 <Button
                   onClick={isAnalyzing ? stopAnalysis : startAnalysis}
                   size="lg"
                   variant={isAnalyzing ? 'destructive' : 'default'}
-                  className="w-48"
+                  className="w-full max-w-sm"
                   disabled={!hasMicPermission}
                 >
                   {isAnalyzing ? (
@@ -228,14 +246,14 @@ export function LiveCallPanel() {
                   )}
                 </Button>
             </div>
-            <div className="flex flex-col items-center justify-center gap-4 min-h-[250px] md:min-h-0">
+            <div className="flex flex-col items-center justify-center gap-4 min-h-[350px] md:min-h-0">
                 <p className="text-sm text-muted-foreground">Spectral Activity</p>
                 <SpectralVisualizer isAnalyzing={isAnalyzing} />
             </div>
         </div>
 
         {!isAnalyzing && !hasMicPermission && (
-            <Alert variant="default" className="w-full max-w-md">
+            <Alert variant="default" className="w-full">
                 <Mic className="h-4 w-4" />
                 <AlertTitle>Microphone Access Required</AlertTitle>
                 <AlertDescription>
@@ -246,8 +264,8 @@ export function LiveCallPanel() {
 
 
         {scoreHistory.length > 1 && (
-          <div className="w-full h-64 mt-8">
-            <h3 className="text-lg font-semibold mb-4 text-center">Trust Score Over Time</h3>
+          <div className="w-full h-80 mt-8">
+            <h3 className="text-lg font-semibold mb-4 text-center">Score Consistency</h3>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={scoreHistory}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
@@ -261,7 +279,9 @@ export function LiveCallPanel() {
                     borderRadius: "var(--radius)"
                   }}
                 />
-                <Bar dataKey="score" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+                <Legend iconType="circle" />
+                <Bar dataKey="acoustic" stackId="a" fill="hsl(var(--primary) / 0.6)" name="Acoustic" />
+                <Bar dataKey="liveness" stackId="a" fill="hsl(var(--primary))" name="Liveness" radius={[4, 4, 0, 0]}/>
               </BarChart>
             </ResponsiveContainer>
           </div>
