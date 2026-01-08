@@ -11,13 +11,25 @@ import {
 } from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { useCollection, useFirebase, useMemoFirebase } from '@/firebase';
-import { collection, query, orderBy, limit } from 'firebase/firestore';
+import { collection, query, orderBy, limit, doc } from 'firebase/firestore';
+import { deleteDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AlertCircle, History, PlayCircle, PauseCircle } from 'lucide-react';
+import { AlertCircle, History, PlayCircle, PauseCircle, Trash2 } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { cn } from '@/lib/utils';
 import { Button } from '../ui/button';
 import ForensicPlayer from './forensic-player';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+  } from "@/components/ui/alert-dialog"
 
 type Detection = {
   startTime: number;
@@ -51,9 +63,16 @@ function formatTimestamp(timestamp: { seconds: number }): string {
 
 function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const { firestore, user } = useFirebase();
 
   const togglePlay = (id: string) => {
     setPlayingId(playingId === id ? null : id);
+  };
+
+  const handleDelete = (recordingId: string) => {
+    if (!firestore || !user) return;
+    const docRef = doc(firestore, 'users', user.uid, 'recordings', recordingId);
+    deleteDocumentNonBlocking(docRef);
   };
 
   return (
@@ -65,7 +84,7 @@ function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
             <TableHead>Caller ID</TableHead>
             <TableHead className="text-center">Trust Score</TableHead>
             <TableHead>Main Artifact</TableHead>
-            <TableHead className="text-right">Playback</TableHead>
+            <TableHead className="text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -86,10 +105,38 @@ function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
                   {call.topArtifact ? call.topArtifact.replace(/_/g, ' ') : 'N/A'}
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id)}>
-                    {playingId === call.id ? <PauseCircle className="mr-2 h-4 w-4" /> : <PlayCircle className="mr-2 h-4 w-4" />}
-                    {playingId === call.id ? 'Close' : 'Review'}
-                  </Button>
+                    <div className='flex justify-end gap-2'>
+                        <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id)}>
+                            {playingId === call.id ? <PauseCircle className="mr-2 h-4 w-4" /> : <PlayCircle className="mr-2 h-4 w-4" />}
+                            {playingId === call.id ? 'Close' : 'Review'}
+                        </Button>
+
+                        <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                                <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive hover:bg-destructive/10">
+                                    <Trash2 className="mr-2 h-4 w-4" />
+                                    Delete
+                                </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                                <AlertDialogHeader>
+                                <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    This action cannot be undone. This will permanently delete this call record from our servers.
+                                </AlertDialogDescription>
+                                </AlertDialogHeader>
+                                <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                    onClick={() => handleDelete(call.id)}
+                                    className="bg-destructive hover:bg-destructive/90"
+                                >
+                                    Delete
+                                </AlertDialogAction>
+                                </AlertDialogFooter>
+                            </AlertDialogContent>
+                        </AlertDialog>
+                    </div>
                 </TableCell>
               </TableRow>
               {playingId === call.id && (
