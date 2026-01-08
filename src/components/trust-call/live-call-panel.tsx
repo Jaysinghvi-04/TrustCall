@@ -19,13 +19,16 @@ import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { collection, serverTimestamp } from 'firebase/firestore';
 
 const CRITICAL_THRESHOLD = 40;
-const ANOMALY_THRESHOLD = 0.5; // If lightweight score is below this, trigger heavy analysis
+const ANOMALY_THRESHOLD = 0.6; // If lightweight score is below this, trigger heavy analysis
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
 
-// As per the 2026 Scoring Weights Table
+// As per the 2026 Scoring Weights Table (Stricter weights)
+// Re-balanced to more heavily penalize anomalies as per expert feedback.
 const WEIGHTS = {
-    SPECTRAL: 0.6, // Acoustic score (Spectral Integrity + Prosodic Consistency)
-    LIVENESS: 0.4, // Physiological Liveness
+    // Phase Coherence / Spectral Integrity is given more weight
+    SPECTRAL: 0.65, 
+    // Physiological Liveness
+    LIVENESS: 0.35,
 };
 
 type ScoreHistory = {
@@ -101,7 +104,7 @@ export function LiveCallPanel() {
         if (analysisResult.overallTrustScore < ANOMALY_THRESHOLD) {
             const heavyResult = await calculateRealTimeTrustScore({
                 deepfakeProbability: 1 - analysisResult.overallTrustScore,
-                roboticArtifactScore: analysisResult.artifactType === 'spectral_anomaly' ? 0.75 : 0.1,
+                roboticArtifactScore: analysisResult.artifactType === 'phase_incoherence' ? 0.9 : 0.75,
             });
             // Pessimistic blending: take the lower of the two scores.
             finalScore = Math.min(finalScore, heavyResult.trustScore);
