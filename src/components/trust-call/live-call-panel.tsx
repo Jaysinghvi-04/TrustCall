@@ -181,7 +181,9 @@ export function LiveCallPanel() {
       return;
     }
 
-    // Use the final weighted trust score for the average
+    const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
+    const audioUrl = URL.createObjectURL(audioBlob);
+
     const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.score, 0) / scoreHistory.length);
 
     let verdict: "Trusted" | "Suspicious" | "Compromised";
@@ -202,6 +204,7 @@ export function LiveCallPanel() {
       duration: `${timeRef.current.toFixed(1)}s`,
       avgScore: avgScore,
       verdict: verdict,
+      audioUrl: audioUrl,
     });
 
     toast({

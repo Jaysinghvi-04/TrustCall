@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Table,
   TableBody,
@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { useCollection, useFirebase, useMemoFirebase } from '@/firebase';
 import { collection, query, orderBy, limit } from 'firebase/firestore';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AlertCircle, History, PlayCircle } from 'lucide-react';
+import { AlertCircle, History, PlayCircle, PauseCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
 import { cn } from '@/lib/utils';
 import { Button } from '../ui/button';
@@ -27,6 +27,7 @@ type RecordingDoc = {
   avgScore: number;
   verdict: 'Trusted' | 'Suspicious' | 'Compromised';
   topArtifact?: string; // Optional: As defined in user's request
+  audioUrl?: string;
 };
 
 // Helper to determine the "Safety Badge" color and animation based on the Trust Score
@@ -41,6 +42,12 @@ function formatTimestamp(timestamp: { seconds: number }): string {
 }
 
 function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
+  const [playingId, setPlayingId] = useState<string | null>(null);
+
+  const togglePlay = (id: string) => {
+    setPlayingId(playingId === id ? null : id);
+  };
+
   return (
     <div className="overflow-x-auto rounded-lg border shadow-sm">
       <Table>
@@ -55,25 +62,47 @@ function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
         </TableHeader>
         <TableBody>
           {recordings.map((call) => (
-            <TableRow key={call.id} className="hover:bg-muted/50 transition-colors">
-              <TableCell className="text-muted-foreground whitespace-nowrap">{formatTimestamp(call.timestamp)}</TableCell>
-              <TableCell className="font-medium">{call.caller}</TableCell>
-              <TableCell className="text-center">
-                <span className={cn(
-                    "px-2.5 py-0.5 rounded-full border text-xs font-bold",
-                    getScoreBadgeClasses(call.avgScore)
-                )}>
-                  {Math.round(call.avgScore)}%
-                </span>
-              </TableCell>
-              <TableCell className="text-muted-foreground italic">{call.topArtifact || 'N/A'}</TableCell>
-              <TableCell className="text-right">
-                <Button variant="ghost" size="sm">
-                  <PlayCircle className="mr-2 h-4 w-4" />
-                  Review
-                </Button>
-              </TableCell>
-            </TableRow>
+            <React.Fragment key={call.id}>
+              <TableRow className="hover:bg-muted/50 transition-colors">
+                <TableCell className="text-muted-foreground whitespace-nowrap">{formatTimestamp(call.timestamp)}</TableCell>
+                <TableCell className="font-medium">{call.caller}</TableCell>
+                <TableCell className="text-center">
+                  <span className={cn(
+                      "px-2.5 py-0.5 rounded-full border text-xs font-bold",
+                      getScoreBadgeClasses(call.avgScore)
+                  )}>
+                    {Math.round(call.avgScore)}%
+                  </span>
+                </TableCell>
+                <TableCell className="text-muted-foreground italic">{call.topArtifact || 'N/A'}</TableCell>
+                <TableCell className="text-right">
+                  <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id)} disabled={!call.audioUrl}>
+                    {playingId === call.id ? <PauseCircle className="mr-2 h-4 w-4" /> : <PlayCircle className="mr-2 h-4 w-4" />}
+                    {playingId === call.id ? 'Pause' : 'Review'}
+                  </Button>
+                </TableCell>
+              </TableRow>
+              {playingId === call.id && (
+                <TableRow>
+                  <TableCell colSpan={5} className="p-0">
+                    <div className="p-4 bg-muted/50">
+                      <audio controls className="w-full" src={call.audioUrl} autoPlay>
+                        Your browser does not support the audio element.
+                      </audio>
+                       {!call.audioUrl && (
+                        <Alert variant="default" className="mt-2">
+                            <AlertCircle className="h-4 w-4" />
+                            <AlertTitle>Playback Not Available</AlertTitle>
+                            <AlertDescription>
+                                An audio recording is not available for this call.
+                            </AlertDescription>
+                        </Alert>
+                       )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+            </React.Fragment>
           ))}
         </TableBody>
       </Table>
