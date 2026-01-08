@@ -1,7 +1,11 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+
+type SpectralVisualizerProps = {
+  isAnalyzing: boolean;
+};
 
 const Bar = ({ height, index }: { height: number, index: number }) => (
   <div
@@ -14,12 +18,20 @@ const Bar = ({ height, index }: { height: number, index: number }) => (
 );
 
 export function SpectralVisualizer({ isAnalyzing }: SpectralVisualizerProps) {
-  const bars = Array.from({ length: 40 }, (_, i) => {
-    const mid = 20;
-    const dist = Math.abs(i - mid);
-    const baseHeight = 100 - (dist * 3.5);
-    return Math.max(10, baseHeight - Math.random() * 20);
-  });
+  const [bars, setBars] = useState<number[]>([]);
+
+  useEffect(() => {
+    const generateBars = () => {
+        return Array.from({ length: 40 }, (_, i) => {
+            const mid = 20;
+            const dist = Math.abs(i - mid);
+            const baseHeight = 100 - (dist * 3.5);
+            return Math.max(10, baseHeight - Math.random() * 20);
+        });
+    };
+    setBars(generateBars());
+  }, [isAnalyzing]);
+
 
   return (
     <>
@@ -40,8 +52,8 @@ export function SpectralVisualizer({ isAnalyzing }: SpectralVisualizerProps) {
         {isAnalyzing ? (
            bars.map((height, index) => <Bar key={index} height={height} index={index} />)
         ) : (
-           bars.map((_, index) => (
-             <div key={index} style={{height: `${bars[index]}%`}} className="w-1 rounded-full bg-muted-foreground/30 transition-all" />
+           bars.map((height, index) => (
+             <div key={index} style={{height: `${height}%`}} className="w-1 rounded-full bg-muted-foreground/30 transition-all" />
           ))
         )}
       </div>
