@@ -13,13 +13,13 @@ import { CriticalAlert } from './critical-alert';
 import { Bar, BarChart, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from 'recharts';
 import { useToast } from "@/hooks/use-toast";
 import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
-import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
+import { analyzeAudioForDeepfake, type AnalyzeAudioForDeepfakeOutput } from '@/ai/flows/analyze-audio-for-deepfake';
 import { useFirebase } from '@/firebase';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { collection, serverTimestamp } from 'firebase/firestore';
 
 const CRITICAL_THRESHOLD = 40;
-const ANOMALY_THRESHOLD = 0.6; // If lightweight score is below this, trigger heavy analysis
+const ANOMALY_THRESHOLD = 0.8; // Stricter threshold to trigger heavy analysis more often
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
 
 // As per the 2026 Scoring Weights Table (Stricter weights)
@@ -36,6 +36,11 @@ type ScoreHistory = {
   score: number;
   acoustic: number;
   liveness: number;
+};
+
+type AnomalyLog = {
+    artifactType: string;
+    timestamp: number;
 };
 
 const ScoreCard = ({ title, score, icon: Icon }: { title: string, score: number, icon: React.ElementType }) => (
@@ -55,6 +60,7 @@ export function LiveCallPanel() {
   const [livenessScore, setLivenessScore] = useState(100);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
   const [scoreHistory, setScoreHistory] = useState<ScoreHistory[]>([]);
+  const [anomalyLog, setAnomalyLog] = useState<AnomalyLog[]>([]);
   const [hasMicPermission, setHasMicPermission] = useState(false);
   
   const analysisIntervalRef = useRef<NodeJS.Timeout | null>(null);
@@ -97,14 +103,17 @@ export function LiveCallPanel() {
         const newAcousticScore = analysisResult.acousticScore;
         const newLivenessScore = analysisResult.livenessScore;
 
-        // Compute the final weighted trust score
+        // Compute the local weighted trust score
         let finalScore = (newAcousticScore * WEIGHTS.SPECTRAL) + (newLivenessScore * WEIGHTS.LIVENESS);
 
-        // If anomaly detected, run heavier analysis and blend the score.
+        // If a significant anomaly is detected, run the "heavy" forensic analysis (Pindrop simulation)
+        // and apply pessimistic logic: take the *minimum* of the two scores.
         if (analysisResult.overallTrustScore < ANOMALY_THRESHOLD) {
+            setAnomalyLog(prev => [...prev, { artifactType: analysisResult.artifactType, timestamp: timeRef.current }]);
+            
             const heavyResult = await calculateRealTimeTrustScore({
                 deepfakeProbability: 1 - analysisResult.overallTrustScore,
-                roboticArtifactScore: analysisResult.artifactType === 'phase_incoherence' ? 0.9 : 0.75,
+                roboticArtifactScore: analysisResult.artifactType !== 'none' ? 0.85 : 0.1,
             });
             // Pessimistic blending: take the lower of the two scores.
             finalScore = Math.min(finalScore, heavyResult.trustScore);
@@ -145,6 +154,7 @@ export function LiveCallPanel() {
     setAcousticScore(100);
     setLivenessScore(100);
     setScoreHistory([]);
+    setAnomalyLog([]);
     audioChunksRef.current = [];
     timeRef.current = 0;
 
@@ -174,7 +184,7 @@ export function LiveCallPanel() {
     if (mediaRecorderRef.current) {
         mediaRecorderRef.current.onstop = saveRecordingToHistory;
     }
-  }, [firestore, user, scoreHistory]);
+  }, [firestore, user, scoreHistory, anomalyLog]); // Add anomalyLog to dependencies
   
   const saveRecordingToHistory = () => {
     if (!firestore || !user || scoreHistory.length === 0) {
@@ -195,16 +205,23 @@ export function LiveCallPanel() {
         verdict = "Compromised";
     }
     
+    // Find the most common artifact detected during the call
+    const artifactCounts = anomalyLog.reduce((acc, log) => {
+        acc[log.artifactType] = (acc[log.artifactType] || 0) + 1;
+        return acc;
+    }, {} as Record<string, number>);
+
+    const topArtifact = Object.keys(artifactCounts).reduce((a, b) => artifactCounts[a] > artifactCounts[b] ? a : b, 'none');
+
     const recordingsRef = collection(firestore, 'users', user.uid, 'recordings');
     addDocumentNonBlocking(recordingsRef, {
       userId: user.uid,
       caller: "Unknown Caller",
-      phoneNumber: `(555) 555-${Math.floor(1000 + Math.random() * 9000)}`,
       timestamp: serverTimestamp(),
-      duration: `${timeRef.current.toFixed(1)}s`,
       avgScore: avgScore,
       verdict: verdict,
-      audioUrl: audioUrl,
+      audioUrl: audioUrl, // In a real app, this would be an S3/GCS URL after upload
+      topArtifact: topArtifact,
     });
 
     toast({
@@ -313,5 +330,3 @@ export function LiveCallPanel() {
     </Card>
   );
 }
-
-    

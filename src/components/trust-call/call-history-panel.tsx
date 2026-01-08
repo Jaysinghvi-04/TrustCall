@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Table,
   TableBody,
@@ -10,7 +10,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { useCollection, useFirebase, useMemoFirebase } from '@/firebase';
 import { collection, query, orderBy, limit } from 'firebase/firestore';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -26,7 +25,7 @@ type RecordingDoc = {
   timestamp: { seconds: number; nanoseconds: number };
   avgScore: number;
   verdict: 'Trusted' | 'Suspicious' | 'Compromised';
-  topArtifact?: string; // Optional: As defined in user's request
+  topArtifact?: string;
   audioUrl?: string;
 };
 
@@ -38,13 +37,21 @@ function getScoreBadgeClasses(score: number): string {
 };
 
 function formatTimestamp(timestamp: { seconds: number }): string {
+  if (!timestamp) return '...';
   return new Date(timestamp.seconds * 1000).toLocaleString();
 }
 
 function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [audioErrorId, setAudioErrorId] = useState<string | null>(null);
 
-  const togglePlay = (id: string) => {
+  const togglePlay = (id: string, url?: string) => {
+    if (!url) {
+      setAudioErrorId(id);
+      setTimeout(() => setAudioErrorId(null), 3000); // Hide error after 3s
+      return;
+    }
+    setAudioErrorId(null);
     setPlayingId(playingId === id ? null : id);
   };
 
@@ -74,22 +81,30 @@ function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
                     {Math.round(call.avgScore)}%
                   </span>
                 </TableCell>
-                <TableCell className="text-muted-foreground italic">{call.topArtifact || 'N/A'}</TableCell>
+                <TableCell className="text-muted-foreground italic capitalize">
+                  {call.topArtifact ? call.topArtifact.replace(/_/g, ' ') : 'N/A'}
+                </TableCell>
                 <TableCell className="text-right">
-                  <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id)} disabled={!call.audioUrl}>
+                  <Button variant="ghost" size="sm" onClick={() => togglePlay(call.id, call.audioUrl)}>
                     {playingId === call.id ? <PauseCircle className="mr-2 h-4 w-4" /> : <PlayCircle className="mr-2 h-4 w-4" />}
                     {playingId === call.id ? 'Pause' : 'Review'}
                   </Button>
                 </TableCell>
               </TableRow>
-              {playingId === call.id && (
+              {playingId === call.id && call.audioUrl && (
                 <TableRow>
                   <TableCell colSpan={5} className="p-0">
                     <div className="p-4 bg-muted/50">
                       <audio controls className="w-full" src={call.audioUrl} autoPlay>
                         Your browser does not support the audio element.
                       </audio>
-                       {!call.audioUrl && (
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+               {audioErrorId === call.id && (
+                 <TableRow>
+                    <TableCell colSpan={5}>
                         <Alert variant="default" className="mt-2">
                             <AlertCircle className="h-4 w-4" />
                             <AlertTitle>Playback Not Available</AlertTitle>
@@ -97,11 +112,9 @@ function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
                                 An audio recording is not available for this call.
                             </AlertDescription>
                         </Alert>
-                       )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              )}
+                    </TableCell>
+                 </TableRow>
+               )}
             </React.Fragment>
           ))}
         </TableBody>
