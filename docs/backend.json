@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "User": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "User",
+      "type": "object",
+      "description": "Represents a user of the Voice-Check AI Dashboard.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the user entity."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address of the user.",
+          "format": "email"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Timestamp indicating when the user account was created.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "createdAt"
+      ]
+    },
+    "Recording": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Recording",
+      "type": "object",
+      "description": "Represents a voice recording associated with a user.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the recording entity."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to User. (Relationship: User 1:N Recording)"
+        },
+        "s3Url": {
+          "type": "string",
+          "description": "URL of the audio file stored in S3."
+        },
+        "trustScore": {
+          "type": "number",
+          "description": "Trust score associated with the recording."
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "Timestamp of when the recording was created.",
+          "format": "date-time"
+        },
+        "metadata": {
+          "type": "string",
+          "description": "Additional metadata associated with the recording, stored as a JSON string."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "s3Url",
+        "trustScore",
+        "timestamp"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "User",
+          "schema": {
+            "$ref": "#/backend/entities/User"
+          },
+          "description": "Stores user profile information. The 'userId' is used for path-based ownership.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/recordings/{recordingId}",
+        "definition": {
+          "entityName": "Recording",
+          "schema": {
+            "$ref": "#/backend/entities/Recording"
+          },
+          "description": "Stores audio recordings for a specific user. 'userId' ensures path-based ownership and isolation. 'recordingId' identifies each recording.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns the recording."
+            },
+            {
+              "name": "recordingId",
+              "description": "The unique identifier of the recording."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/recordings/{recordingId}/analysisLogs/{logId}",
+        "definition": {
+          "entityName": "AnalysisLog",
+          "schema": {
+            "$ref": "#/backend/entities/Recording"
+          },
+          "description": "Stores time-series analysis logs for each recording, capturing real-time trust scores and artifact types. 'userId' ensures path-based ownership and isolation.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier of the user who owns the recording."
+            },
+            {
+              "name": "recordingId",
+              "description": "The unique identifier of the recording."
+            },
+            {
+              "name": "logId",
+              "description": "The unique identifier of the analysis log."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "Given the requirement for user-specific and private audio recordings, coupled with the need for scalability and secure list operations, the recommended Firestore structure leverages path-based ownership and structural segregation to ensure authorization independence and simplify security rules.  Each user's recordings are stored under their own user ID, eliminating the need for complex authorization logic. This structure ensures that a user can only access their own recordings. The `/users/{userId}/recordings/{recordingId}` path isolates user data, preventing unauthorized access and streamlining security rules. This design allows simple, secure `list` operations because each user only has access to the recordings stored under their specific user ID. Denormalization is not explicitly required here as path-based ownership provides inherent isolation and simplifies rules. This approach satisfies the QAPs by ensuring that list operations are scoped to the authenticated user's data. To track real-time trust scores effectively within the proposed Firestore structure, one could create a subcollection called `analysisLogs` inside each recording document, modeling the time-series data related to trust scores directly within the recording itself. While TimescaleDB is optimized for time-series data, Firestore can still handle this volume, especially with efficient indexing."
+  }
+}

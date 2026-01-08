@@ -1,0 +1,139 @@
+/**
+ * Core Philosophy: This ruleset enforces a strict user-ownership model. All user-generated
+ * content is private and accessible only to the user who created it. The rules are designed
+ * to be secure by default, preventing any cross-user data access.
+ *
+ * Data Structure: All data is nested hierarchically under the `/users/{userId}` path.
+ * This structural segregation (data siloing) is the primary mechanism for security,
+ * allowing for simple, performant, and highly secure rules. For example, a user's
+ * recordings are stored at `/users/{userId}/recordings/{recordingId}`.
+ *
+ * Key Security Decisions:
+ * - User Listing Disabled: It is impossible to list all users in the database.
+ *   This protects user privacy and prevents data scraping.
+ * - Strict Ownership: A user can only read or write data within their own
+ *   document tree (i.e., where the path's `{userId}` matches their auth UID).
+ * - Immutable Ownership Links: Once a document is created (e.g., a User profile
+ *   or a Recording), its core ownership fields (`id`, `userId`) cannot be changed.
+ *   This prevents documents from being reassigned to different users.
+ * - User Deletion Disabled: User profile documents (`/users/{userId}`) cannot be
+ *   deleted via the client SDK. This is a common practice to preserve data
+ *   integrity and user history, with deletions handled by a trusted server process.
+ *
+ * Denormalization for Authorization: This ruleset relies on path-based authorization,
+ * which is a form of denormalization where the user's ID is part of the document path.
+ * This avoids the need for costly `get()` calls to check ownership. To ensure data
+ * integrity, rules validate that any `userId` field within a document's data matches
+ * the `userId` in its path upon creation.
+ *
+ * Structural Segregation: The use of user-specific collections
+ * (e.g., `/users/{userId}/recordings`) is a deliberate choice. This segregates private
+ * data from the start, making `list` operations inherently secure and efficient, as a query
+ * against a user's subcollection can never return another user's data.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper Functions
+    // --------------------------------
+
+    /**
+     * Checks if the user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the currently authenticated user's UID matches the given userId.
+     * This is the foundation of the ownership model.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Ensures an update or delete operation targets an existing document and that
+     * the requester is the owner. Prevents modifying non-existent data.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * Validates that a new User document contains an 'id' field that matches
+     * the document's path ID ({userId}). Enforces relational integrity.
+     */
+    function isCreatingOwnUserDoc(userId) {
+      return request.resource.data.id == userId;
+    }
+
+    /**
+     * Validates that the 'id' field of a User document is immutable during an update.
+     */
+    function isUpdatingOwnUserDoc() {
+      return request.resource.data.id == resource.data.id;
+    }
+
+    /**
+     * Validates that a new Recording document contains a 'userId' field that
+     * matches the path. Enforces the ownership link.
+     */
+    function isCreatingOwnRecording(userId) {
+      return request.resource.data.userId == userId;
+    }
+
+    /**
+     * Validates that the 'userId' field of a Recording document is immutable during an update.
+     */
+    function isUpdatingOwnRecording() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+
+    /**
+     * @description Rules for user profile documents.
+     * @path /users/{userId}
+     * @allow (create) An authenticated user can create their own profile document.
+     * @deny (list) No user, authenticated or not, can list all user profiles.
+     * @principle Restricts access to a user's own data tree and allows self-creation of a profile.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isCreatingOwnUserDoc(userId);
+      allow update: if isExistingOwner(userId) && isUpdatingOwnUserDoc();
+      allow delete: if false;
+    }
+
+    /**
+     * @description Rules for a user's private voice recordings.
+     * @path /users/{userId}/recordings/{recordingId}
+     * @allow (create, get, list, update, delete) The user specified in {userId} can fully manage their own recordings.
+     * @deny (get) Another authenticated user cannot read a recording they do not own.
+     * @principle Enforces strict ownership for all operations within a user-specific subcollection.
+     */
+    match /users/{userId}/recordings/{recordingId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isCreatingOwnRecording(userId);
+      allow update: if isExistingOwner(userId) && isUpdatingOwnRecording();
+      allow delete: if isExistingOwner(userId);
+    }
+
+    /**
+     * @description Rules for time-series analysis logs for a specific recording.
+     * @path /users/{userId}/recordings/{recordingId}/analysisLogs/{logId}
+     * @allow (create, list) The owner of the parent recording can create and list analysis logs.
+     * @deny (update) An unauthorized user cannot modify an analysis log.
+     * @principle Inherits ownership from the parent path, ensuring only the data owner can access nested information.
+     */
+    match /users/{userId}/recordings/{recordingId}/analysisLogs/{logId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId);
+      allow update: if isExistingOwner(userId);
+      allow delete: if isExistingOwner(userId);
+    }
+  }
+}
