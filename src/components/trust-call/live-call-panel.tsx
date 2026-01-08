@@ -168,6 +168,7 @@ export function LiveCallPanel() {
 
     const recordingsRef = collection(firestore, 'users', user.uid, 'recordings');
     addDocumentNonBlocking(recordingsRef, {
+      userId: user.uid, // This is the required field for security rules
       caller: "Unknown Caller", // Placeholder
       phoneNumber: `(555) 555-${Math.floor(1000 + Math.random() * 9000)}`, // Placeholder
       timestamp: serverTimestamp(),
