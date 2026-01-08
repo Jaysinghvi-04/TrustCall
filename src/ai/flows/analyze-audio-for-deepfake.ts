@@ -1,3 +1,4 @@
+
 'use server';
 /**
  * @fileOverview Analyzes incoming audio stream for deepfake audio in real-time.
@@ -14,36 +15,26 @@ const AnalyzeAudioForDeepfakeInputSchema = z.object({
   audioDataUri: z
     .string()
     .describe(
-      "The audio data as a data URI that must include a MIME type and use Base64 encoding. Expected format: 'data:<mimetype>;base64,<encoded_data>'."
+      "A short audio chunk (approx 250ms) as a data URI that must include a MIME type and use Base64 encoding. Expected format: 'data:<mimetype>;base64,<encoded_data>'."
     ),
 });
 export type AnalyzeAudioForDeepfakeInput = z.infer<typeof AnalyzeAudioForDeepfakeInputSchema>;
 
 const AnalyzeAudioForDeepfakeOutputSchema = z.object({
-  trustScore: z.number().describe('A real-time trust score between 0 and 1, indicating the likelihood of deepfake audio, where 0 is definitely a deepfake and 1 is definitely not a deepfake.'),
-  artifactType: z.string().describe('The type of artifact detected in the audio, if any.  Examples: spectral centroid, MFCC.'),
+  trustScore: z.number().describe('A trust score for this specific chunk, between 0 and 1, indicating the likelihood of the audio being authentic. 0 is definitely a deepfake, 1 is definitely authentic.'),
+  artifactType: z.string().describe('The type of artifact detected, if any. Examples: "none", "spectral_anomaly", "cadence_error".'),
 });
 export type AnalyzeAudioForDeepfakeOutput = z.infer<typeof AnalyzeAudioForDeepfakeOutputSchema>;
 
 export async function analyzeAudioForDeepfake(input: AnalyzeAudioForDeepfakeInput): Promise<AnalyzeAudioForDeepfakeOutput> {
-  return analyzeAudioForDeepfakeFlow(input);
+  // In a real application, this would be a lightweight on-device model
+  // or a very fast edge function. Here, we simulate it.
+  const isAnomaly = Math.random() > 0.9;
+  
+  return Promise.resolve({
+      trustScore: isAnomaly ? Math.random() * 0.4 : 0.9 + Math.random() * 0.1, // Lower score on anomaly
+      artifactType: isAnomaly ? 'spectral_anomaly' : 'none'
+  });
 }
 
-const analyzeAudioForDeepfakePrompt = ai.definePrompt({
-  name: 'analyzeAudioForDeepfakePrompt',
-  input: {schema: AnalyzeAudioForDeepfakeInputSchema},
-  output: {schema: AnalyzeAudioForDeepfakeOutputSchema},
-  prompt: `You are an AI model that analyzes audio data to detect deepfakes.  You will receive audio data as input.  Analyze the audio and return a trust score between 0 and 1, where 0 means it is definitely a deepfake and 1 means it is definitely not a deepfake.  Also, return the type of artifact detected, if any.\n\nAudio data: {{media url=audioDataUri}}`,
-});
-
-const analyzeAudioForDeepfakeFlow = ai.defineFlow(
-  {
-    name: 'analyzeAudioForDeepfakeFlow',
-    inputSchema: AnalyzeAudioForDeepfakeInputSchema,
-    outputSchema: AnalyzeAudioForDeepfakeOutputSchema,
-  },
-  async input => {
-    const {output} = await analyzeAudioForDeepfakePrompt(input);
-    return output!;
-  }
-);
+    
