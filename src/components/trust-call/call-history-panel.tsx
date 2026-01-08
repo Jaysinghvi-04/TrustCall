@@ -8,85 +8,86 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  TableCaption,
 } from '@/components/ui/table';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useCollection, useFirebase, useMemoFirebase } from '@/firebase';
 import { collection, query, orderBy, limit } from 'firebase/firestore';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AlertCircle, History } from 'lucide-react';
+import { AlertCircle, History, PlayCircle } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
+import { cn } from '@/lib/utils';
+import { Button } from '../ui/button';
 
 // Represents the structure of a document in the 'recordings' subcollection.
-// Note: In a real app, this would be based on your 'Recording' entity.
 type RecordingDoc = {
   id: string;
   caller: string;
-  phoneNumber: string;
   timestamp: { seconds: number; nanoseconds: number };
-  duration: string;
   avgScore: number;
   verdict: 'Trusted' | 'Suspicious' | 'Compromised';
+  topArtifact?: string; // Optional: As defined in user's request
 };
 
-function getBadgeVariant(verdict: RecordingDoc['verdict']): 'default' | 'secondary' | 'destructive' {
-  switch (verdict) {
-    case 'Trusted':
-      return 'default';
-    case 'Suspicious':
-      return 'secondary';
-    case 'Compromised':
-      return 'destructive';
-    default:
-      return 'default';
-  }
-}
+// Helper to determine the "Safety Badge" color and animation based on the Trust Score
+function getScoreBadgeClasses(score: number): string {
+  if (score >= 80) return "bg-green-100 text-green-800 border-green-200";
+  if (score >= 50) return "bg-yellow-100 text-yellow-800 border-yellow-200";
+  return "bg-red-100 text-red-800 border-red-200 animate-pulse";
+};
 
 function formatTimestamp(timestamp: { seconds: number }): string {
-  return new Date(timestamp.seconds * 1000).toLocaleDateString();
+  return new Date(timestamp.seconds * 1000).toLocaleString();
 }
 
 function HistoryTable({ recordings }: { recordings: RecordingDoc[] }) {
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Caller</TableHead>
-          <TableHead className="hidden sm:table-cell">Phone Number</TableHead>
-          <TableHead className="hidden md:table-cell">Date</TableHead>
-          <TableHead className="hidden md:table-cell">Duration</TableHead>
-          <TableHead className="text-right">Avg. Score</TableHead>
-          <TableHead className="text-right">Verdict</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {recordings.map((call) => (
-          <TableRow key={call.id}>
-            <TableCell className="font-medium">{call.caller}</TableCell>
-            <TableCell className="hidden sm:table-cell text-muted-foreground">{call.phoneNumber}</TableCell>
-            <TableCell className="hidden md:table-cell text-muted-foreground">
-              {formatTimestamp(call.timestamp)}
-            </TableCell>
-            <TableCell className="hidden md:table-cell text-muted-foreground">{call.duration}</TableCell>
-            <TableCell className="text-right">{call.avgScore}</TableCell>
-            <TableCell className="text-right">
-              <Badge variant={getBadgeVariant(call.verdict)}>{call.verdict}</Badge>
-            </TableCell>
+    <div className="overflow-x-auto rounded-lg border shadow-sm">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Date & Time</TableHead>
+            <TableHead>Caller ID</TableHead>
+            <TableHead className="text-center">Trust Score</TableHead>
+            <TableHead>Main Artifact</TableHead>
+            <TableHead className="text-right">Playback</TableHead>
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {recordings.map((call) => (
+            <TableRow key={call.id} className="hover:bg-muted/50 transition-colors">
+              <TableCell className="text-muted-foreground whitespace-nowrap">{formatTimestamp(call.timestamp)}</TableCell>
+              <TableCell className="font-medium">{call.caller}</TableCell>
+              <TableCell className="text-center">
+                <span className={cn(
+                    "px-2.5 py-0.5 rounded-full border text-xs font-bold",
+                    getScoreBadgeClasses(call.avgScore)
+                )}>
+                  {Math.round(call.avgScore)}%
+                </span>
+              </TableCell>
+              <TableCell className="text-muted-foreground italic">{call.topArtifact || 'N/A'}</TableCell>
+              <TableCell className="text-right">
+                <Button variant="ghost" size="sm">
+                  <PlayCircle className="mr-2 h-4 w-4" />
+                  Review
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 
 function HistoryTableSkeleton() {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-10 w-full" />
+        <Skeleton className="h-12 w-full" />
         <div className="space-y-2">
           {[...Array(3)].map((_, i) => (
-            <Skeleton key={i} className="h-12 w-full" />
+            <Skeleton key={i} className="h-16 w-full" />
           ))}
         </div>
       </div>
@@ -115,7 +116,7 @@ export function CallHistoryPanel() {
             <AlertCircle className="h-4 w-4" />
             <AlertTitle>Error Loading History</AlertTitle>
             <AlertDescription>
-                Could not load call history due to a permissions issue. Ensure you are logged in and have access.
+                Could not load your call history. This may be due to a network issue or insufficient permissions. Please try again later.
             </AlertDescription>
           </Alert>
         );
@@ -126,9 +127,9 @@ export function CallHistoryPanel() {
       return (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-12 text-center">
             <History className="mx-auto h-12 w-12 text-muted-foreground" />
-            <h3 className="mt-4 text-xl font-semibold">No Call History</h3>
+            <h3 className="mt-4 text-xl font-semibold">No Call History Found</h3>
             <p className="mt-2 text-sm text-muted-foreground">
-                Your analyzed calls will appear here.
+                Calls you analyze in the "Live Call" tab will appear here as a forensic log.
             </p>
         </div>
       );
@@ -140,8 +141,8 @@ export function CallHistoryPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Call History</CardTitle>
-        <CardDescription>Review of past analyzed calls and their trust verdicts.</CardDescription>
+        <CardTitle>Forensic Audit Log</CardTitle>
+        <CardDescription>Review of past analyzed calls and their final trust verdicts.</CardDescription>
       </CardHeader>
       <CardContent>
         {renderContent()}
