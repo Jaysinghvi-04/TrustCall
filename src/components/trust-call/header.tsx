@@ -1,9 +1,27 @@
-import { ShieldCheck, User } from 'lucide-react';
+'use client';
+import { ShieldCheck, User, LogOut } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { PlaceHolderImages } from '@/lib/placeholder-images';
+import { useFirebase } from '@/firebase';
+import { Button } from '../ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 export function Header() {
-  const userAvatar = PlaceHolderImages.find(p => p.id === 'user-avatar');
+  const userAvatar = PlaceHolderImages.find((p) => p.id === 'user-avatar');
+  const { user, auth } = useFirebase();
+
+  const handleSignOut = () => {
+    if (auth) {
+      auth.signOut();
+    }
+  };
 
   return (
     <header className="border-b">
@@ -14,12 +32,30 @@ export function Header() {
             TrustCall
           </h1>
         </div>
-        <Avatar>
-          {userAvatar && <AvatarImage src={userAvatar.imageUrl} alt="User Avatar" data-ai-hint="person portrait" />}
-          <AvatarFallback>
-            <User />
-          </AvatarFallback>
-        </Avatar>
+        {user && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Avatar className="cursor-pointer">
+                {user.photoURL ? (
+                  <AvatarImage src={user.photoURL} alt="User Avatar" />
+                ) : (
+                  userAvatar && <AvatarImage src={userAvatar.imageUrl} alt="User Avatar" data-ai-hint="person portrait" />
+                )}
+                <AvatarFallback>
+                  {user.email ? user.email.charAt(0).toUpperCase() : <User />}
+                </AvatarFallback>
+              </Avatar>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>{user.email}</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleSignOut}>
+                <LogOut className="mr-2 h-4 w-4" />
+                <span>Log out</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
     </header>
   );
