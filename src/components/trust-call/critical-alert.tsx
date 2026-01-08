@@ -28,12 +28,14 @@ export function CriticalAlert({ open, onOpenChange, score }: CriticalAlertProps)
           <AlertDialogTitle className="text-center text-xl font-bold text-accent">
             Critical Alert: Potential Deepfake
           </AlertDialogTitle>
-          <AlertDialogDescription className="text-center">
-            Our system has detected strong indicators of a manipulated voice. The current trust score is dangerously low.
-            <div className="my-4 text-4xl font-bold text-accent">{Math.round(score)}</div>
-            We strongly advise caution. Do not share personal information. Consider ending the call.
-          </AlertDialogDescription>
         </AlertDialogHeader>
+        <AlertDialogDescription className="text-center">
+          Our system has detected strong indicators of a manipulated voice. The current trust score is dangerously low.
+        </AlertDialogDescription>
+        <div className="my-4 text-center text-4xl font-bold text-accent">{Math.round(score)}</div>
+        <AlertDialogDescription className="text-center -mt-4">
+          We strongly advise caution. Do not share personal information. Consider ending the call.
+        </AlertDialogDescription>
         <AlertDialogFooter>
           <AlertDialogAction onClick={() => onOpenChange(false)} className="w-full bg-accent hover:bg-accent/90">
             Acknowledge & Continue Monitoring
