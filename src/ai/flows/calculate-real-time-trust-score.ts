@@ -51,7 +51,17 @@ const calculateRealTimeTrustScoreFlow = ai.defineFlow(
     outputSchema: CalculateRealTimeTrustScoreOutputSchema,
   },
   async input => {
-    const {output} = await prompt(input);
+    let output;
+    try {
+      // The `prompt` call can fail if the model is overloaded.
+      const response = await prompt(input);
+      output = response.output;
+    } catch (e: any) {
+      // If the model is unavailable, log the error and return a safe default.
+      console.error("calculateRealTimeTrustScoreFlow failed:", e.message);
+      return { trustScore: 50 }; // Return a pessimistic default score
+    }
+
 
     // Basic input validation (optional, but good practice)
     if (input.deepfakeProbability < 0 || input.deepfakeProbability > 1) {
@@ -63,11 +73,14 @@ const calculateRealTimeTrustScoreFlow = ai.defineFlow(
 
     // Parse the trust score.  If the LLM gives us garbage, then default to 50.
     let trustScore = 50;
-    try {
-      trustScore = parseInt(output!.trustScore.toString());
-    } catch (e) {
-      console.error("Could not parse trust score, defaulting to 50.", e);
+    if (output?.trustScore) {
+      try {
+        trustScore = parseInt(output.trustScore.toString());
+      } catch (e) {
+        console.error("Could not parse trust score, defaulting to 50.", e);
+      }
     }
+
 
     // Apply a weighting to combine deepfakeProbability and roboticArtifactScore into a single trustScore.
     // A simple approach is to invert the probabilities and scale them.
