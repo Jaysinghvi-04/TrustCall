@@ -1,3 +1,4 @@
+
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
@@ -17,12 +18,13 @@ import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
+  ChartLegend,
 } from "@/components/ui/chart"
-import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, Line } from "recharts"
+import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Legend, Line } from "recharts"
 import { AlertTriangle } from 'lucide-react';
 
 
-const CRITICAL_THRESHOLD = 40;
+const CRITICAL_THRESHOLD = 50; // Raised threshold to be more sensitive
 const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
 
 type AnomalyLog = {
@@ -47,6 +49,10 @@ class ScoreStabilizer {
         }
         return this.smoothedScore;
     }
+    
+    get(): number {
+        return this.smoothedScore === null ? 100 : this.smoothedScore;
+    }
 
     reset() {
         this.smoothedScore = null;
@@ -55,7 +61,7 @@ class ScoreStabilizer {
 
 
 const ForensicView = ({ identityScore, livenessScore, artifacts }: { identityScore: number, livenessScore: number, artifacts: string[] }) => {
-    const isVetoActive = livenessScore < CRITICAL_THRESHOLD;
+    const isVetoActive = livenessScore < 50; // Liveness check has strong veto power
   
     return (
         <div className="w-full">
@@ -64,36 +70,36 @@ const ForensicView = ({ identityScore, livenessScore, artifacts }: { identitySco
                 <div className="bg-card/50 p-6 rounded-2xl border border-border">
                     <div className="flex justify-between items-center mb-4">
                         <h3 className="text-lg font-medium text-foreground">Voice Identity Match</h3>
-                        <span className={`font-bold text-xl ${isVetoActive ? 'text-muted-foreground' : 'text-green-400'}`}>{Math.round(identityScore)}%</span>
+                        <span className={`font-bold text-xl ${isVetoActive ? 'text-muted-foreground/50' : 'text-green-400'}`}>{Math.round(identityScore)}%</span>
                     </div>
-                    <p className="text-sm text-muted-foreground mb-4">Frequency & Timbre match with User Profile.</p>
+                    <p className="text-sm text-muted-foreground mb-4">Frequency & Timbre match analysis.</p>
                     <div className="w-full bg-muted h-3 rounded-full overflow-hidden">
-                        <div className={`${isVetoActive ? 'bg-muted-foreground' : 'bg-green-500'} h-full transition-all duration-300`} style={{ width: `${identityScore}%` }}></div>
+                        <div className={`${isVetoActive ? 'bg-muted-foreground/50' : 'bg-green-500'} h-full transition-all duration-300`} style={{ width: `${identityScore}%` }}></div>
                     </div>
                     <p className="mt-4 text-xs text-muted-foreground font-mono italic">
-                        {isVetoActive ? 'Result: Overridden by Liveness Veto.' : 'Result: AI mimicry is highly convincing.'}
+                        {isVetoActive ? 'Result: Overridden by Liveness Veto.' : 'Result: Voice sounds authentic.'}
                     </p>
                 </div>
 
                 {/* Right Side: Liveness Detection (The real truth) */}
-                <div className={`bg-card/50 p-6 rounded-2xl border ${isVetoActive ? 'border-2 border-destructive' : 'border-border'} relative overflow-hidden`}>
+                <div className={`bg-card/50 p-6 rounded-2xl border ${isVetoActive ? 'border-2 border-destructive' : 'border-border'} relative overflow-hidden transition-all`}>
                     {isVetoActive && (
-                        <div className="absolute top-0 right-0 bg-destructive text-destructive-foreground px-3 py-1 text-xs font-bold uppercase tracking-widest">
-                            Danger Detected
+                        <div className="absolute top-0 right-0 bg-destructive text-destructive-foreground px-3 py-1 text-xs font-bold uppercase tracking-widest animate-pulse">
+                            Veto Active
                         </div>
                     )}
                     <div className="flex justify-between items-center mb-4">
                         <h3 className="text-lg font-medium text-foreground">Biological Liveness</h3>
                         <span className={`font-bold text-xl ${isVetoActive ? 'text-destructive' : 'text-green-400'}`}>{Math.round(livenessScore)}%</span>
                     </div>
-                    <p className="text-sm text-muted-foreground mb-4">Microscopic Phase & Breath-gap analysis.</p>
+                    <p className="text-sm text-muted-foreground mb-4">Jitter, Shimmer & Phase analysis.</p>
                     <div className="w-full bg-muted h-3 rounded-full overflow-hidden">
                         <div className={`${isVetoActive ? 'bg-destructive' : 'bg-green-500'} h-full transition-all duration-300`} style={{ width: `${livenessScore}%` }}></div>
                     </div>
                     {isVetoActive && artifacts.length > 0 && (
                         <ul className="mt-6 space-y-2">
                             {artifacts.map((a, i) => (
-                                <li key={i} className="flex items-center gap-2 text-sm text-destructive">
+                                <li key={i} className="flex items-center gap-2 text-sm text-destructive capitalize">
                                     <AlertTriangle size={14} /> {a.replace(/_/g, ' ')}
                                </li>
                             ))}
@@ -106,14 +112,18 @@ const ForensicView = ({ identityScore, livenessScore, artifacts }: { identitySco
 };
 
 const chartConfig = {
-  score: {
-    label: "Raw Score",
-    color: "hsl(var(--primary) / 0.5)",
+  acoustic: {
+    label: "Acoustic",
+    color: "hsl(var(--chart-2))",
   },
-  smoothedScore: {
-    label: "Smoothed Score",
+  liveness: {
+    label: "Liveness",
+    color: "hsl(var(--chart-1))",
+  },
+  final: {
+    label: "Trust Score",
     color: "hsl(var(--primary))",
-  },
+  }
 }
 
 export function LiveCallPanel() {
@@ -122,7 +132,7 @@ export function LiveCallPanel() {
   const [acousticScore, setAcousticScore] = useState(100);
   const [livenessScore, setLivenessScore] = useState(100);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
-  const [scoreHistory, setScoreHistory] = useState<{ time: number; score: number, smoothedScore: number }[]>([]);
+  const [scoreHistory, setScoreHistory] = useState<{ time: number; acoustic: number; liveness: number; final: number; }[]>([]);
   const [anomalyLog, setAnomalyLog] = useState<AnomalyLog[]>([]);
   const [hasMicPermission, setHasMicPermission] = useState(false);
   
@@ -134,8 +144,8 @@ export function LiveCallPanel() {
   
   // Refs for score stabilizers
   const trustScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
-  const acousticScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
-  const livenessScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
+  const acousticScoreStabilizer = useRef(new ScoreStabilizer(0.3)).current;
+  const livenessScoreStabilizer = useRef(new ScoreStabilizer(0.3)).current;
 
   const { toast } = useToast();
   const { firestore, user } = useFirebase();
@@ -173,34 +183,24 @@ export function LiveCallPanel() {
         
         if (localAnalysis.artifactType !== 'none') {
             setAnomalyLog(prev => [...prev, { artifactType: localAnalysis.artifactType, timestamp: timeRef.current }]);
-            
-            let heavyResult;
-            try {
-              heavyResult = await calculateRealTimeTrustScore({
-                  deepfakeProbability: 1 - localAnalysis.overallTrustScore,
-                  roboticArtifactScore: 0.9, 
-              });
-            } catch (e) {
-                console.error("Heavy analysis failed, using fallback.", e);
-                heavyResult = { trustScore: 40 }; // Fallback score
-            }
-
-            finalLivenessScore = Math.min(finalLivenessScore, heavyResult.trustScore);
         }
         
-        const finalScore = (finalAcousticScore * 0.4) + (finalLivenessScore * 0.6);
+        // This is the core "Veto" logic.
+        // The final score is a weighted average, but the Liveness check has a much heavier impact.
+        // A low liveness score will tank the final score, regardless of how good the voice match is.
+        const finalScore = (finalAcousticScore * 0.3) + (finalLivenessScore * 0.7);
         
         // Update raw scores and smoothed scores
-        const smoothedTrust = trustScoreStabilizer.update(finalScore);
         const smoothedAcoustic = acousticScoreStabilizer.update(finalAcousticScore);
         const smoothedLiveness = livenessScoreStabilizer.update(finalLivenessScore);
+        const smoothedTrust = trustScoreStabilizer.update(finalScore);
 
         setTrustScore(smoothedTrust);
         setAcousticScore(smoothedAcoustic);
         setLivenessScore(smoothedLiveness);
 
         setScoreHistory(prev => {
-          const newHistory = [...prev, { time: timeRef.current, score: finalScore, smoothedScore: smoothedTrust }];
+          const newHistory = [...prev, { time: timeRef.current, acoustic: smoothedAcoustic, liveness: smoothedLiveness, final: smoothedTrust }];
           timeRef.current += ANALYSIS_INTERVAL_MS / 1000;
           const maxHistoryLength = 50;
           return newHistory.length > maxHistoryLength ? newHistory.slice(newHistory.length - maxHistoryLength) : newHistory;
@@ -265,7 +265,7 @@ export function LiveCallPanel() {
     const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
     const audioUrl = audioBlob.size > 0 ? URL.createObjectURL(audioBlob) : undefined;
   
-    const avgScore = Math.round(scoreHistory.reduce((sum, item) => sum + item.smoothedScore, 0) / scoreHistory.length);
+    const avgScore = Math.round(trustScoreStabilizer.get());
     let verdict: "Trusted" | "Suspicious" | "Compromised" = "Trusted";
     if (avgScore < 80) verdict = "Suspicious";
     if (avgScore < 50) verdict = "Compromised";
@@ -278,8 +278,8 @@ export function LiveCallPanel() {
     const topArtifact = Object.keys(artifactCounts).reduce((a, b) => artifactCounts[a] > artifactCounts[b] ? a : b, 'none');
 
     const detections = anomalyLog.map(log => ({
-      startTime: log.timestamp - 0.5,
-      endTime: log.timestamp + 0.5,
+      startTime: Math.max(0, log.timestamp - 0.25),
+      endTime: log.timestamp + 0.25,
       label: log.artifactType.replace(/_/g, ' ')
     }));
   
@@ -290,7 +290,7 @@ export function LiveCallPanel() {
       timestamp: serverTimestamp(),
       avgScore,
       verdict,
-      audioUrl, // This will be a temporary blob URL
+      audioUrl,
       topArtifact: topArtifact === 'none' ? undefined : topArtifact,
       detections,
     });
@@ -328,16 +328,17 @@ export function LiveCallPanel() {
 
         <div className="w-full h-64">
            <ChartContainer config={chartConfig} className="w-full h-full">
-              <AreaChart data={scoreHistory} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+              <AreaChart data={scoreHistory} margin={{ top: 5, right: 20, left: -10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="time" unit="s" tick={{ fill: 'hsl(var(--muted-foreground))' }} tickLine={{ stroke: 'hsl(var(--muted-foreground))' }} />
-                <YAxis domain={[0, 100]} unit="%" tick={{ fill: 'hsl(var(--muted-foreground))' }} tickLine={{ stroke: 'hsl(var(--muted-foreground))' }} />
+                <XAxis dataKey="time" unit="s" tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }} tickLine={{ stroke: 'hsl(var(--muted-foreground))' }} />
+                <YAxis domain={[0, 100]} unit="%" tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 12 }} tickLine={{ stroke: 'hsl(var(--muted-foreground))' }} />
                 <ChartTooltip
                   cursor={false}
                   content={<ChartTooltipContent indicator="dot" />}
                 />
-                <Area type="monotone" dataKey="score" stroke={chartConfig.score.color} fill={chartConfig.score.color} fillOpacity={0.2} name="Raw Score" />
-                <Line type="monotone" dataKey="smoothedScore" stroke={chartConfig.smoothedScore.color} strokeWidth={3} name="Smoothed Score" dot={false} />
+                <Area type="monotone" dataKey="acoustic" stroke={chartConfig.acoustic.color} fill={chartConfig.acoustic.color} fillOpacity={0.1} name="Acoustic" stackId="1" />
+                <Area type="monotone" dataKey="liveness" stroke={chartConfig.liveness.color} fill={chartConfig.liveness.color} fillOpacity={0.2} name="Liveness" stackId="1" />
+                <Line type="monotone" dataKey="final" stroke={chartConfig.final.color} strokeWidth={3} name="Trust Score" dot={false} />
                 <Legend />
               </AreaChart>
             </ChartContainer>
@@ -376,5 +377,3 @@ export function LiveCallPanel() {
     </Card>
   );
 }
-
-    
