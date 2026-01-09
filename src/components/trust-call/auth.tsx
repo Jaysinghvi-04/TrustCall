@@ -10,9 +10,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { useAuth } from '@/firebase';
 import { ShieldCheck } from 'lucide-react';
-import { initiateEmailSignUp, initiateEmailSignIn } from '@/firebase/non-blocking-login';
+import { initiateEmailSignUp, initiateEmailSignIn, sendVerificationEmail } from '@/firebase/non-blocking-login';
 import { useToast } from '@/hooks/use-toast';
-import { FirebaseError } from 'firebase/app';
 import type { Auth } from 'firebase/auth';
 
 const AuthSchema = z.object({
@@ -50,6 +49,7 @@ function useFirebaseAuthErrors(auth: Auth) {
 
 export function AuthComponent() {
   const [isSigningUp, setIsSigningUp] = useState(true);
+  const [showVerificationMessage, setShowVerificationMessage] = useState(false);
   const auth = useAuth();
   useFirebaseAuthErrors(auth);
 
@@ -61,14 +61,24 @@ export function AuthComponent() {
     },
   });
 
-  const onSubmit: SubmitHandler<AuthFormValues> = (data) => {
+  const onSubmit: SubmitHandler<AuthFormValues> = async (data) => {
     if (isSigningUp) {
-      initiateEmailSignUp(auth, data.email, data.password);
+      try {
+        const userCred = await initiateEmailSignUp(auth, data.email, data.password);
+        if (userCred && userCred.user) {
+          await sendVerificationEmail(userCred.user);
+          // Don't set state to show message here, as the page.tsx will handle the redirect.
+          // This component will unmount on successful signup.
+        }
+      } catch (error) {
+        // Errors are handled by the useFirebaseAuthErrors hook
+        console.error("Signup failed:", error);
+      }
     } else {
       initiateEmailSignIn(auth, data.email, data.password);
     }
   };
-
+  
   return (
     <div className="container mx-auto flex h-[calc(100vh-8rem)] max-w-sm items-center justify-center">
       <Card className="w-full">
@@ -110,8 +120,8 @@ export function AuthComponent() {
                   </FormItem>
                 )}
               />
-              <Button type="submit" className="w-full">
-                {isSigningUp ? 'Create Account' : 'Sign In'}
+              <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
+                {form.formState.isSubmitting ? 'Processing...' : isSigningUp ? 'Create Account' : 'Sign In'}
               </Button>
             </form>
           </Form>

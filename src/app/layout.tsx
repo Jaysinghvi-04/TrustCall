@@ -25,6 +25,7 @@ export default function RootLayout({
           {children}
         </FirebaseClientProvider>
         <Toaster />
+        <div id="recaptcha-container"></div>
       </body>
     </html>
   );
