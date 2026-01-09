@@ -158,11 +158,20 @@ export function LiveCallPanel() {
     }
   };
   
-  const saveRecordingToHistory = () => {
+  const blobToDataURL = (blob: Blob): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result as string);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  const saveRecordingToHistory = async () => {
     if (!firestore || !user || timeRef.current === 0) return;
   
     const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
-    const audioUrl = audioBlob.size > 0 ? URL.createObjectURL(audioBlob) : undefined;
+    const audioUrl = audioBlob.size > 0 ? await blobToDataURL(audioBlob) : undefined;
   
     const avgScore = Math.round(trustScoreStabilizer.get());
     let verdict: "Trusted" | "Suspicious" | "Compromised" = "Trusted";

@@ -21,20 +21,24 @@ const ForensicPlayer = ({ audioUrl, detections }: ForensicPlayerProps) => {
 
   // 1. Memoize plugins to prevent re-renders
   const plugins = useMemo(() => {
-    if (!spectrogramContainerRef.current) return [];
-
     return [
-      Spectrogram.create({
-        container: spectrogramContainerRef.current,
-        labels: true,
-        height: 150,
-      }),
-      Regions.create(),
+        Regions.create(),
+        Spectrogram.create({
+            labels: true,
+            height: 150,
+        }),
     ];
   }, []);
 
   const onReady = (ws: WaveSurferInstance) => {
     setWavesurfer(ws);
+    
+    if (spectrogramContainerRef.current) {
+        ws.plugins.spectrogram.setOptions({
+            container: spectrogramContainerRef.current,
+        });
+    }
+
     // 2. Automatically highlight "Suspect Regions" from your backend
     if (detections && ws.plugins.regions) {
       detections.forEach((item) => {
@@ -52,10 +56,12 @@ const ForensicPlayer = ({ audioUrl, detections }: ForensicPlayerProps) => {
 
   useEffect(() => {
     // This is a fallback to initialize spectrogram if the container is ready later
-    if (spectrogramContainerRef.current && !wavesurfer?.plugins.spectrogram) {
-       // This logic might need adjustment based on how wavesurfer handles plugin re-initialization
+    if (spectrogramContainerRef.current && wavesurfer && !wavesurfer.plugins.spectrogram.container) {
+        wavesurfer.plugins.spectrogram.setOptions({
+            container: spectrogramContainerRef.current,
+        });
     }
-  }, []);
+  }, [wavesurfer]);
 
   if (!audioUrl) {
     return (
