@@ -218,6 +218,7 @@ export function LiveCallPanel() {
     };
   }, []);
 
+  const uniqueArtifacts = [...new Set(anomalyLog.map(log => log.artifactType))];
 
   return (
     <Card>
@@ -269,6 +270,7 @@ export function LiveCallPanel() {
         open={showCriticalAlert}
         onOpenChange={setShowCriticalAlert}
         score={callerTrustScore}
+        artifacts={uniqueArtifacts}
       />
     </Card>
   );
