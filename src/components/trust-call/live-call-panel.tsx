@@ -12,6 +12,8 @@ import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
 import { useFirebase } from '@/firebase';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { collection, serverTimestamp } from 'firebase/firestore';
+import { TrustPulseChart } from './trust-pulse-chart';
+
 
 const CRITICAL_THRESHOLD = 50;
 const ANALYSIS_INTERVAL_MS = 500; // Slower interval for more stable UX
@@ -20,6 +22,11 @@ type AnomalyLog = {
     artifactType: string;
     timestamp: number;
 };
+
+type ScoreHistory = {
+  time: number;
+  score: number;
+}
 
 // Exponential Moving Average (EMA) implementation for smoothing scores
 class ScoreStabilizer {
@@ -51,6 +58,7 @@ class ScoreStabilizer {
 export function LiveCallPanel() {
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [callerTrustScore, setCallerTrustScore] = useState(100);
+  const [scoreHistory, setScoreHistory] = useState<ScoreHistory[]>([]);
   const [isUserVerified, setIsUserVerified] = useState(true);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
   const [anomalyLog, setAnomalyLog] = useState<AnomalyLog[]>([]);
@@ -81,10 +89,11 @@ export function LiveCallPanel() {
             setAnomalyLog(prev => [...prev, { artifactType: externalAnalysis.artifactType, timestamp: timeRef.current }]);
         }
         
-        const finalScore = externalAnalysis.overallTrustScore * 100;
+        const finalScore = (externalAnalysis.acousticScore * 0.3) + (externalAnalysis.livenessScore * 0.7);
         const smoothedTrust = trustScoreStabilizer.update(finalScore);
 
         setCallerTrustScore(smoothedTrust);
+        setScoreHistory(prev => [...prev, { time: Date.now(), score: smoothedTrust }].slice(-120)); // Keep last 60 seconds (120 * 500ms)
         timeRef.current += ANALYSIS_INTERVAL_MS / 1000;
 
         if (smoothedTrust < CRITICAL_THRESHOLD && !showCriticalAlert) {
@@ -122,6 +131,7 @@ export function LiveCallPanel() {
     setIsMonitoring(true);
     trustScoreStabilizer.reset();
     setCallerTrustScore(100);
+    setScoreHistory([]);
     setIsUserVerified(true);
     setAnomalyLog([]);
     audioChunksRef.current = [];
@@ -219,37 +229,40 @@ export function LiveCallPanel() {
       </CardHeader>
       <CardContent className="flex flex-col items-center gap-8 pt-6">
         
-        <div className='flex flex-col items-center gap-2'>
-            <p className='text-sm font-medium text-muted-foreground'>External Caller Verification</p>
-            <TrustMeter score={callerTrustScore} />
-        </div>
-
-        <div className="flex flex-col items-center gap-4 w-full max-w-sm">
-            <div className={`flex items-center gap-2 w-full p-3 rounded-lg border ${isUserVerified ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
-                {isUserVerified ? <UserCheck className="h-6 w-6 text-green-400" /> : <UserX className="h-6 w-6 text-yellow-400" />}
-                <div className='flex-1'>
-                    <p className={`font-semibold ${isUserVerified ? 'text-green-300' : 'text-yellow-300'}`}>
-                        Your Voiceprint
-                    </p>
-                    <p className={`text-xs ${isUserVerified ? 'text-green-400/80' : 'text-yellow-400/80'}`}>
-                        {isUserVerified ? "Identity Verified" : "Low Similarity Detected"}
-                    </p>
-                </div>
-                <div className={`text-lg font-bold ${isUserVerified ? 'text-green-400' : 'text-yellow-400'}`}>
-                    {isUserVerified ? "MATCH" : "WARNING"}
-                </div>
+        <div className='grid grid-cols-1 md:grid-cols-2 gap-8 w-full'>
+            <div className='flex flex-col items-center gap-2'>
+                <p className='text-sm font-medium text-muted-foreground'>External Caller Verification</p>
+                <TrustMeter score={callerTrustScore} />
             </div>
+            <div className="flex flex-col items-center justify-center gap-4 w-full">
+                <div className={`flex items-center gap-2 w-full p-3 rounded-lg border ${isUserVerified ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
+                    {isUserVerified ? <UserCheck className="h-6 w-6 text-green-400" /> : <UserX className="h-6 w-6 text-yellow-400" />}
+                    <div className='flex-1'>
+                        <p className={`font-semibold ${isUserVerified ? 'text-green-300' : 'text-yellow-300'}`}>
+                            Your Voiceprint
+                        </p>
+                        <p className={`text-xs ${isUserVerified ? 'text-green-400/80' : 'text-yellow-400/80'}`}>
+                            {isUserVerified ? "Identity Verified" : "Low Similarity Detected"}
+                        </p>
+                    </div>
+                    <div className={`text-lg font-bold ${isUserVerified ? 'text-green-400' : 'text-yellow-400'}`}>
+                        {isUserVerified ? "MATCH" : "WARNING"}
+                    </div>
+                </div>
 
-             <Button
-              onClick={isMonitoring ? stopMonitoring : startMonitoring}
-              size="lg"
-              variant={isMonitoring ? 'destructive' : 'default'}
-              className="w-full"
-            >
-              {isMonitoring ? <PhoneOff className="mr-2 h-5 w-5" /> : <PhoneIncoming className="mr-2 h-5 w-5" />}
-              {isMonitoring ? 'End & Save Session' : 'Start Monitoring Call'}
-            </Button>
+                <Button
+                onClick={isMonitoring ? stopMonitoring : startMonitoring}
+                size="lg"
+                variant={isMonitoring ? 'destructive' : 'default'}
+                className="w-full"
+                >
+                {isMonitoring ? <PhoneOff className="mr-2 h-5 w-5" /> : <PhoneIncoming className="mr-2 h-5 w-5" />}
+                {isMonitoring ? 'End & Save Session' : 'Start Monitoring Call'}
+                </Button>
+            </div>
         </div>
+
+        <TrustPulseChart data={scoreHistory} isMonitoring={isMonitoring} />
 
       </CardContent>
       <CriticalAlert
@@ -260,3 +273,5 @@ export function LiveCallPanel() {
     </Card>
   );
 }
+
+    
