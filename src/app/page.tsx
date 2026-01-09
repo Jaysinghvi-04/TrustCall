@@ -10,7 +10,7 @@ export default function Home() {
   const { user, isUserLoading } = useUser();
 
   return (
-    <div className="flex min-h-screen w-full flex-col">
+    <div className="flex min-h-screen w-full flex-col bg-background">
       <Header />
       <main className="flex-1">
         {isUserLoading ? (

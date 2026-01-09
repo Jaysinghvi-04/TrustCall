@@ -1,3 +1,4 @@
+
 "use client";
 
 import { cn } from "@/lib/utils";
@@ -36,7 +37,29 @@ export function SpectralVisualizer({ isAnalyzing }: SpectralVisualizerProps) {
             return Math.max(10, baseHeight - Math.random() * 20);
         });
     };
-    setBars(generateBars());
+    
+    // Set initial state of bars when component mounts
+    if (bars.length === 0) {
+      setBars(generateBars());
+    }
+
+    let intervalId: NodeJS.Timeout | null = null;
+    if (isAnalyzing) {
+      intervalId = setInterval(() => {
+        setBars(generateBars());
+      }, 500);
+    } else {
+      // Clear interval if not analyzing
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
+    }
+
+    return () => {
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
+    };
   }, [isAnalyzing, isMounted]);
 
 
@@ -52,7 +75,7 @@ export function SpectralVisualizer({ isAnalyzing }: SpectralVisualizerProps) {
       </style>
       <div
         className={cn(
-          "flex items-end justify-center h-52 w-full max-w-lg gap-1 transition-opacity duration-500",
+          "flex items-end justify-center h-40 w-full max-w-lg gap-1 transition-opacity duration-500",
           isAnalyzing ? "opacity-100" : "opacity-20"
         )}
       >

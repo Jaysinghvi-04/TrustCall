@@ -4,19 +4,17 @@
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { PhoneIncoming, PhoneOff, Mic } from 'lucide-react';
-import { SpectralVisualizer } from './spectral-visualizer';
+import { PhoneIncoming, PhoneOff, UserCheck, UserX } from 'lucide-react';
 import { TrustMeter } from './trust-meter';
 import { CriticalAlert } from './critical-alert';
 import { useToast } from "@/hooks/use-toast";
-import { Alert, AlertTitle, AlertDescription } from '@/components/ui/alert';
 import { analyzeAudioForDeepfake } from '@/ai/flows/analyze-audio-for-deepfake';
 import { useFirebase } from '@/firebase';
 import { addDocumentNonBlocking } from '@/firebase/non-blocking-updates';
 import { collection, serverTimestamp } from 'firebase/firestore';
 
 const CRITICAL_THRESHOLD = 50;
-const ANALYSIS_INTERVAL_MS = 250; // Process audio in 250ms chunks
+const ANALYSIS_INTERVAL_MS = 500; // Slower interval for more stable UX
 
 type AnomalyLog = {
     artifactType: string;
@@ -51,11 +49,11 @@ class ScoreStabilizer {
 }
 
 export function LiveCallPanel() {
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [trustScore, setTrustScore] = useState(100);
+  const [isMonitoring, setIsMonitoring] = useState(false);
+  const [callerTrustScore, setCallerTrustScore] = useState(100);
+  const [isUserVerified, setIsUserVerified] = useState(true);
   const [showCriticalAlert, setShowCriticalAlert] = useState(false);
   const [anomalyLog, setAnomalyLog] = useState<AnomalyLog[]>([]);
-  const [hasMicPermission, setHasMicPermission] = useState(false);
   
   const analysisIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const timeRef = useRef(0);
@@ -63,29 +61,10 @@ export function LiveCallPanel() {
   const streamRef = useRef<MediaStream | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   
-  // Ref for score stabilizer
   const trustScoreStabilizer = useRef(new ScoreStabilizer(0.2)).current;
 
   const { toast } = useToast();
   const { firestore, user } = useFirebase();
-
-  const getMicPermission = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      setHasMicPermission(true);
-      return stream;
-    } catch (error) {
-      console.error('Error accessing microphone:', error);
-      setHasMicPermission(false);
-      toast({
-        variant: 'destructive',
-        title: 'Microphone Access Denied',
-        description: 'Please enable microphone permissions in your browser settings.',
-      });
-      return null;
-    }
-  };
 
   const processAudioChunk = async (audioBlob: Blob) => {
     audioChunksRef.current.push(audioBlob);
@@ -95,23 +74,30 @@ export function LiveCallPanel() {
       const audioDataUri = reader.result as string;
 
       try {
-        const localAnalysis = await analyzeAudioForDeepfake({ audioDataUri });
+        // This simulates analyzing the EXTERNAL CALLER's audio stream
+        const externalAnalysis = await analyzeAudioForDeepfake({ audioDataUri });
         
-        if (localAnalysis.artifactType !== 'none') {
-            setAnomalyLog(prev => [...prev, { artifactType: localAnalysis.artifactType, timestamp: timeRef.current }]);
+        if (externalAnalysis.artifactType !== 'none') {
+            setAnomalyLog(prev => [...prev, { artifactType: externalAnalysis.artifactType, timestamp: timeRef.current }]);
         }
         
-        // The final score is now the raw `overallTrustScore` from the simulation.
-        const finalScore = localAnalysis.overallTrustScore * 100;
-        
-        // Update smoothed score
+        const finalScore = externalAnalysis.overallTrustScore * 100;
         const smoothedTrust = trustScoreStabilizer.update(finalScore);
 
-        setTrustScore(smoothedTrust);
+        setCallerTrustScore(smoothedTrust);
         timeRef.current += ANALYSIS_INTERVAL_MS / 1000;
 
         if (smoothedTrust < CRITICAL_THRESHOLD && !showCriticalAlert) {
           setShowCriticalAlert(true);
+        }
+
+        // This simulates a separate check on the USER's own voiceprint
+        // In a real app, this would come from a different stream analysis
+        // We simulate a small chance of the user's voice not being recognized
+        if (Math.random() < 0.05) { // 5% chance of "impersonation" warning
+            setIsUserVerified(false);
+        } else {
+            setIsUserVerified(true);
         }
 
       } catch (error) {
@@ -120,25 +106,28 @@ export function LiveCallPanel() {
     };
   };
 
-  const startAnalysis = async () => {
-    let stream = streamRef.current;
-    if (!hasMicPermission || !stream) {
-      stream = await getMicPermission();
+  const startMonitoring = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Microphone Access Denied',
+        description: 'Please enable microphone permissions in your browser settings.',
+      });
+      return;
     }
-    
-    if (!stream) return;
 
-    setIsAnalyzing(true);
-    
-    // Reset stabilizers and scores
+    setIsMonitoring(true);
     trustScoreStabilizer.reset();
-    setTrustScore(100);
-
+    setCallerTrustScore(100);
+    setIsUserVerified(true);
     setAnomalyLog([]);
     audioChunksRef.current = [];
     timeRef.current = 0;
 
-    mediaRecorderRef.current = new MediaRecorder(stream);
+    mediaRecorderRef.current = new MediaRecorder(streamRef.current);
     
     mediaRecorderRef.current.ondataavailable = (event) => {
       if (event.data.size > 0) processAudioChunk(event.data);
@@ -147,14 +136,17 @@ export function LiveCallPanel() {
     mediaRecorderRef.current.start(ANALYSIS_INTERVAL_MS);
   };
 
-  const stopAnalysis = () => {
-    setIsAnalyzing(false);
-
+  const stopMonitoring = () => {
+    setIsMonitoring(false);
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === "recording") {
       mediaRecorderRef.current.onstop = saveRecordingToHistory;
       mediaRecorderRef.current.stop();
     } else {
         saveRecordingToHistory();
+    }
+    if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
     }
   };
   
@@ -210,7 +202,6 @@ export function LiveCallPanel() {
   };
 
   useEffect(() => {
-    getMicPermission();
     return () => {
       if (streamRef.current) streamRef.current.getTracks().forEach(track => track.stop());
       if (analysisIntervalRef.current) clearInterval(analysisIntervalRef.current);
@@ -221,44 +212,50 @@ export function LiveCallPanel() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Live Call Analysis</CardTitle>
+        <CardTitle>Continuous Call Monitoring</CardTitle>
         <CardDescription>
-          {isAnalyzing ? "Actively monitoring call for deepfake signatures." : "Start analysis to monitor a call."}
+          {isMonitoring ? "Actively monitoring call for deepfake signatures and voice anomalies." : "Begin monitoring to secure your call."}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col items-center gap-8 pt-6">
         
-        <TrustMeter score={trustScore} />
-        
-        <SpectralVisualizer isAnalyzing={isAnalyzing} />
+        <div className='flex flex-col items-center gap-2'>
+            <p className='text-sm font-medium text-muted-foreground'>External Caller Verification</p>
+            <TrustMeter score={callerTrustScore} />
+        </div>
 
-        <div className="w-full max-w-sm">
+        <div className="flex flex-col items-center gap-4 w-full max-w-sm">
+            <div className={`flex items-center gap-2 w-full p-3 rounded-lg border ${isUserVerified ? 'bg-green-500/10 border-green-500/30' : 'bg-yellow-500/10 border-yellow-500/30'}`}>
+                {isUserVerified ? <UserCheck className="h-6 w-6 text-green-400" /> : <UserX className="h-6 w-6 text-yellow-400" />}
+                <div className='flex-1'>
+                    <p className={`font-semibold ${isUserVerified ? 'text-green-300' : 'text-yellow-300'}`}>
+                        Your Voiceprint
+                    </p>
+                    <p className={`text-xs ${isUserVerified ? 'text-green-400/80' : 'text-yellow-400/80'}`}>
+                        {isUserVerified ? "Identity Verified" : "Low Similarity Detected"}
+                    </p>
+                </div>
+                <div className={`text-lg font-bold ${isUserVerified ? 'text-green-400' : 'text-yellow-400'}`}>
+                    {isUserVerified ? "MATCH" : "WARNING"}
+                </div>
+            </div>
+
              <Button
-              onClick={isAnalyzing ? stopAnalysis : startAnalysis}
+              onClick={isMonitoring ? stopMonitoring : startMonitoring}
               size="lg"
-              variant={isAnalyzing ? 'destructive' : 'default'}
+              variant={isMonitoring ? 'destructive' : 'default'}
               className="w-full"
-              disabled={!hasMicPermission}
             >
-              {isAnalyzing ? <PhoneOff className="mr-2 h-5 w-5" /> : <PhoneIncoming className="mr-2 h-5 w-5" />}
-              {isAnalyzing ? 'Stop Analysis' : 'Start Analysis'}
+              {isMonitoring ? <PhoneOff className="mr-2 h-5 w-5" /> : <PhoneIncoming className="mr-2 h-5 w-5" />}
+              {isMonitoring ? 'End & Save Session' : 'Start Monitoring Call'}
             </Button>
         </div>
 
-        {!isAnalyzing && !hasMicPermission && (
-            <Alert variant="default" className="w-full max-w-sm">
-                <Mic className="h-4 w-4" />
-                <AlertTitle>Microphone Access Required</AlertTitle>
-                <AlertDescription>
-                Please grant microphone permission to enable real-time deepfake detection.
-                </AlertDescription>
-            </Alert>
-        )}
       </CardContent>
       <CriticalAlert
         open={showCriticalAlert}
         onOpenChange={setShowCriticalAlert}
-        score={trustScore}
+        score={callerTrustScore}
       />
     </Card>
   );
